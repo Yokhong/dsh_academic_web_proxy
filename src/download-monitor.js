@@ -41,7 +41,7 @@ export class PaperDownloadMonitor {
   enabled() { const settings = this.settings(); return settings.enabled && settings.renameEnabled && Boolean(settings.downloadDirectory); }
   configure() {
     const settings = this.settings();
-    const fingerprint = JSON.stringify([settings.enabled, settings.renameEnabled, settings.downloadDirectory, settings.namingFields]);
+    const fingerprint = JSON.stringify([settings.enabled, settings.browserTarget, settings.renameEnabled, settings.downloadDirectory, settings.namingFields, settings.loginUrlScheme, settings.proxiedUrlScheme, settings.customHostnames, settings.useDefaultHostnames]);
     if (fingerprint === this.fingerprint) return;
     this.fingerprint = fingerprint; this.generation++;
     this.watcher?.close(); this.watcher = null; this.directory = ''; this.initialized = false;

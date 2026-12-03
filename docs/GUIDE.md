@@ -1,102 +1,104 @@
-# Usage guide / 使用指南
+# 使用指南 / Usage
 
-[中文概览](../README.md) · [English overview](../README.en.md) · [Privacy](PRIVACY.md) · [Compatibility](COMPATIBILITY.md)
+[中文概览](../README.md) · [English overview](../README.en.md) · [兼容性 / Compatibility](COMPATIBILITY.md)
 
-This guide describes v0.2.1: explicit proxy tools with legacy `browser_*` and modern `dsh_browser_*` compatibility, plus the unchanged conservative PDF naming rules introduced in 0.2. Production DesktopBridge cannot prove current-task ownership, so background page scanning, automatic proxy redirects, and forced tab presentation are disabled. Enabled/configured operation is `tools-only`, not feature parity with the earlier automatic monitor.
+## 1. 保存规则与偏好 / Save rules and preferences
 
-## Set up the current profile
+填写机构提供的登录或已代理 URL 模板。只对精确独立主机名应用规则；默认列表不是现成的机构配置。不要根据学校名称猜测模板，也不要在反馈或聊天中分享真实配置。
 
-Supply the institution's own proxy templates and choose exact hostnames in Settings. The default group contains 47 hostnames and can be disabled without deleting the custom list. Empty templates leave proxy routing inactive. Settings registration status has `scope: profile`; it does not guarantee tools are available to the current task. Check `academic_proxy_status` within that task.
-
-Language is a plugin preference: `zh-CN` (简体中文, default), `zh-TW` (繁體中文), or `en-US` (US English). It changes the plugin's settings UI independently of the host language. Changes appear immediately and save after the normal debounce; wait for the saved state before closing Settings.
-
-For PDF naming, explicitly choose an existing local folder, configure the browser to save there, then put its absolute path in the plugin. The plugin does not discover or change the browser's download location. A relative path, network share, device path, symbolic-link directory, or directory reached through a symbolic-link alias is not an eligible watch target. Subfolders are not watched. The runtime directory scan is limited to 10,000 entries; an unavailable or oversized folder leaves renaming unavailable.
-
-Wait for `renaming.ready: true` before starting a new download. An enabled preference or watcher mode `ready` alone is insufficient: restrictions can leave `renaming.ready: false`, shown as paused in the UI. The first directory scan establishes a baseline and excludes every existing name, including the eventual targets of temporary files already in progress.
-
-| Setting | Default | Meaning |
-| --- | --- | --- |
-| `enabled` | `true` | Plugin master switch; enabling it does not enable production background page monitoring. |
-| `useDefaultHostnames` | `true` | Enable the built-in hostname group. |
-| `customHostnames` | `[]` | Independently saved exact hostnames. |
-| `loginUrlScheme` | `''` | User-supplied login URL template. |
-| `proxiedUrlScheme` | `''` | User-supplied proxied URL template. |
-| `language` | `'zh-CN'` | One of `zh-CN`, `zh-TW`, `en-US`. |
-| `renameEnabled` | `false` | Opt in to local PDF renaming. |
-| `namingFields` | `['title', 'year', 'platform']` | Selected fields in the fixed order below. |
-| `downloadDirectory` | `''` | Explicitly chosen local absolute directory; empty means no folder is watched. |
-
-Existing 0.1 and 0.2 settings retain the version-1 envelope. Missing 0.1 preference fields receive defaults; saved 0.2 preferences remain intact. Language and naming edits preserve proxy pending-human-action and loop-guard state. A settings POST without `settings` is invalid and rejected, not a reset request. See [Upgrading](UPGRADING.md).
-
-## Download one paper
-
-1. Explicitly call `academic_proxy_open` for the article landing page in the current task's existing browser, then `academic_proxy_check`. Manual browser navigation does not automatically use the configured proxy. Production DesktopBridge does not scan ready pages in the background; the download tool attempts current-page metadata capture before its real control click.
-2. If login or verification is required, stop automated interaction and leave the same original tab open. The user completes the step there and then requests a new `academic_proxy_check`. The plugin does not enter credentials, solve or retry CAPTCHA, force presentation, or touch the blocked page again for presentation. Select the task window and original tab manually if needed.
-3. Use `academic_proxy_download` to inspect and click the real visible PDF/download control. When candidates tie, inspect them and pass one returned selector. Even if metadata was captured, login/challenge checks run again immediately before the final click. A block stops the operation; only explicit browser `clicked: true` permits a successful-click report. A PDF viewer or frame can require manual use of the original browser's control.
-4. Save into the selected local folder. Keep the temporary and final base names consistent. The plugin must observe a new `X.pdf.crdownload` or `X.pdf.part`; a download too fast to expose that intermediate state is left alone.
-5. Check the actual file and recent renaming outcome. A successful control click or cached metadata record does not establish a saved or renamed file. An unchanged name does not call for repeated downloads.
-
-Browser calls use host `ctx.tools.get` and `execute`, preserving approval, token, agent, and signal context. Modern `dsh_browser_*` registration takes priority over legacy `browser_*`; missing modern members, denial, or cancellation do not permit legacy fallback, and an operation keeps its selected family. Provider restrictions remain authoritative: representative `0.3.1` restrict is plugin-wide, whereas `0.4.15` restrict is task-scoped. This plugin does not improve the older provider's isolation implementation.
-
-## Evidence required for renaming
-
-The unchanged watcher combines `fs.watch` notifications with polling about every 500 ms. These are observations of the filesystem, not a browser completion event. All of these conditions are required:
-
-| Stage | Required evidence |
+| 设置 | 用途 / Purpose |
 | --- | --- |
-| New download | A supported temporary file newly appears after the baseline, and its final target is not an existing file being reused. Downloads already present at baseline remain excluded; a later new download may reuse a basename after the earlier file has gone. |
-| Stable final file | The temporary file disappears and the same base name with `.pdf` exists. Device, inode, size, modification time, and change time remain stable for at least two seconds. |
-| Eligible file | The file is in the selected folder, is a regular file without symbolic links or existing multiple hard links, is unchanged during inspection, and is no larger than 64 MiB. |
-| PDF structure | A PDF header, valid terminal cross-reference/EOF structure, an unencrypted successful parse, and at least one page are required. A `.pdf` extension alone is insufficient. |
-| Prior article | The metadata record was captured before the temporary download was first observed. A later visit does not qualify an old download. |
-| Unique identity | PDF Info DOI or a sufficiently long exact normalized title identifies one prior article. Compatible observations may be combined; missing, conflicting, or ambiguous evidence leaves the original name. |
-| Filename and filesystem | At least one selected field has a value, the source still matches its recorded identity, and the filesystem supports an exclusive same-folder hard link. |
+| `enabled` | 总开关；关闭时不发起学术操作 / Global switch |
+| `browserTarget` | 默认 `dsh`；手动面板、官方侧栏、独立 Electron、现有 Edge 或 Chrome / Explicit surface |
+| `autoDownloadEnabled` | 默认开启；仅已授权、可确认论文的载体尝试一次收集 / Conditional collection |
+| `autoDownloadFolder` | 默认 `download_reference`；当前任务工作区内安全相对目录 / Workspace destination |
+| `downloadDirectory` | 可选既有绝对暂存来源；空值只观察目标目录 / Optional staging source |
+| `renameEnabled`, `namingFields` | 自选 `title/author/year/venue/platform`，下划线拼接 / Metadata naming |
+| `allowSkipBlockedPage` | 默认关闭；只控制是否提供明确人工放弃选项 / Optional human abandonment |
 
-PDF matching uses the Info title and a unique DOI found in the Info Subject or Keywords. It does not OCR pages, search full text, call a DOI service, or upload the file. When both the PDF and article have a DOI, they must agree; a nonempty PDF title that contradicts the article title also rejects a DOI match. Otherwise the title fallback applies NFKC Unicode normalization and lowercase comparison, retains letters and numbers, and requires exact equality with a length of at least 12. Generic titles such as Introduction, Bibliography, Supplementary Information, Supplementary Material, and Supporting Information are excluded from title fallback. Compatible prior observations of the same article may fill missing fields; conflicting nonempty title, author, year, venue, platform, or DOI values make the match ambiguous.
+改偏好后等待“已保存”再生成请求或配对。冲突时先核对当前值，不能直接覆盖他人修改。路径不得逃出当前工作区。目标目录与暂存来源不同，两者均不改变系统默认浏览器或浏览器全局下载位置。
 
-Article fields come from citation, Dublin Core/DCTERMS, PRISM, and ScholarlyArticle JSON-LD metadata. A non-generic page heading or document title can provide a title fallback. Only the first author is used. Publication year comes from explicit publication metadata; PDF creation/modification dates are never used to invent it. Known platform/host aliases can identify ASCE, Elsevier, Springer, MDPI, and other supported platforms, but that does not guarantee usable metadata on every page. Unknown fields remain empty. A page's PDF metadata URL is not a substitute for clicking its actual download control.
+Save settings before issuing a request. `autoDownloadFolder` is a destination, not a browser preference. `downloadDirectory` is an observation source, not a destination. Public-URL syntax checks are not proof that DNS resolves to a public address.
 
-## Filename choices and file handling
+## 2. DSH 面板与官方侧栏 / Manual DSH views
 
-The fixed order is `title`, `author`, `year`, `venue`, `platform`. Selecting a subset does not change that order. `author` means the first author; `venue` means the journal or conference. DOI is an identity check, not a selectable filename field.
+1. 选择 `dsh` 或 `sidebar` 并保存。在原对话调用 `academic_proxy_open`，取得请求 ID。
+2. `dsh`：在插件设置填“当前任务的请求 ID”，点“在所选位置打开”。这是手动沙盒 iframe，不提供跨域 DOM 给代理。
+3. `sidebar`：回到原对话，在右侧栏向导选择“学术网页代理”，输入 ID 并打开。只使用宿主官方 Browser；缺少槽位或不是原会话时不换载体。
+4. 本人处理页面及登录。Desktop 官方侧栏禁止下载；Web 页面、SSO 或出版社可能拒绝嵌入。不去掉沙盒、不覆盖安全头，也不宣称自动检查或 PDF 保存成功。
 
-Selected values are joined with `_` and use `.pdf`. Missing fields are omitted; selecting no fields or having no usable selected values keeps the original name. Invalid filesystem characters and reserved names are sanitized, and the filename length is bounded. The UI example is a preview of the format, not evidence about a download.
+Manual requests are short-lived and consumed once. Expiry requires a new explicit request, not replay of an uncertain operation. Neither DSH view has the paired clients' automated academic operations. A visible iframe is not permission to read its cross-origin document.
 
-The renamer stays in the same folder. It creates a new exclusive hard link to the verified file, validates identity again, then unlinks the original name. Existing destinations are never overwritten; collisions use ` (1)`, ` (2)`, and later suffixes. Unsupported hard-link operations, insufficient permissions, or identity changes keep the original file. Browser download history is not rewritten, so its “open” action can still refer to a stale path after a successful rename.
+## 3. Edge / Chrome：现有设定档 / Existing profile
 
-## Expected skips and limits
+不需要其他 DSH 浏览器插件或修改默认浏览器。仅加载本包 [MV3 扩展](../browser-kit/manifest.json)。扩展要求 Chrome/Edge 116+ 的接口，且浏览器必须明确自报对应品牌；缺失、冲突或其他 Chromium 品牌会拒绝配对，不猜测，也不读取 profile 文件来证明身份。
 
-Existing files, existing in-progress downloads at startup, unsupported temporary extensions, missed very fast downloads, Save As name mismatches, files in subfolders, symbolic links, existing hard links, encrypted/damaged/oversized PDFs, insufficient PDF Info metadata, and ambiguous records keep their names. A manual move or a browser history entry is not completion evidence. Disabling, restarting, or changing naming settings establishes a new filesystem observation baseline; old files are not revisited. This watcher lifecycle is separate from proxy pending-human-action and loop-guard state, which language/naming edits preserve.
+1. 在要使用的正常 profile 打开 `edge://extensions` 或 `chrome://extensions`，启用开发者模式，点“加载解压缩的扩展”，选择完整包的 `browser-kit` 目录，不选择个人 profile 文件夹。
+2. DSH 设置选择对应 `edge-existing` 或 `chrome-existing` 并保存。原对话发起学术打开，将返回的公共请求 ID 填入设置，再生成临时码。
+3. 核对设置私下显示的本次核准目标地址。本人在正确 profile 的论文标签打开它；代理不读取设置或配对码代替授权。
+4. 在该标签点扩展工具栏图标。这一手势只授予该标签 `activeTab`，并打开独立控制窗。核对主机名与标签编号，勾选明确同意，粘贴 AP1 码后配对。保持控制窗开启，勿将码发到聊天。
+5. 配对不导航、不重放先前请求。回到原对话，明确请求一次学术打开。核准落点可检查；无关站点、新来源或失去权限时由本人导航，在同一论文标签再次点扩展图标授权。
+6. 切换原窗口的活动标签会拒绝操作。换标签须先断开并关闭控制窗，再授权新标签并配对。控制窗关闭、浏览器重启或协议故障也会结束连接。
 
-The in-memory article cache has 100 records and a 30-minute inactivity expiry. Pending download observations are capped at 100 and expire 30 minutes after their temporary file was observed. Recent outcome status contains at most ten basenames and missing-field indicators, with no absolute download path. Observed directory names are refreshed on scans; a later newly observed download can reuse a basename once an earlier file has gone, but an existing file is not retroactively eligible. See [Privacy](PRIVACY.md) for storage and retention.
+Load the bundled directory in the intended profile, open the approved target personally, use the toolbar action, verify the host/tab, explicitly consent and pair. The controller only accepts the browser's explicit matching brand report; this is not identity authentication. Permissions are `activeTab`, `scripting` and the local broker endpoint, not cookies, all-tabs, debugger, history or storage. No profile import, direct PDF fetch or downloaded-file read is provided. Do not substitute another browser/profile for a missing grant.
 
-## Reading the result
+## 4. 独立 Electron / Standalone Electron
 
-| Observation | What it establishes |
+本人准备仍受支持的官方 Electron。包中只有应用源码，不带浏览器安装器，也不会自动下载或启动运行时。`<package>` 替换为核对过的完整包目录：
+
+```sh
+electron <package>/electron/main.cjs
+```
+
+可使用本人明确选择的可执行文件路径。不要加 `--no-sandbox`、远程调试、禁用 Web 安全或个人 `user-data-dir` 参数，不为此修改正在运行的 DSH。入口与细节见 [Electron 说明](../electron/README.md)。
+
+1. 设置选择 `electron`、保存并取得任务请求 ID。生成 AP1 码后，仅本人在本地控制窗点 Pair 配对。
+2. 核对设置中的目标地址，在控制窗地址栏人工确认并前往 HTTPS 页面。新来源不能由协议 `open` 擅自导航，必要时再次人工确认。
+3. 论文窗口使用临时隔离状态，不继承个人浏览器登录。本人处理原页登录与验证码；弹窗、系统权限请求、证书绕过及自动 HTTP 认证被拒绝。需要新窗的 SSO 可能不兼容，不放宽限制。
+4. 默认拒绝下载。确需 PDF 时，在控制窗点“允许一次 PDF 另存为”，只对同页有效 60 秒；本人通过真实控件及系统对话框确认保存位置。对话框出现不等于已经保存。
+5. 关闭任一窗口即断开并关闭另一窗口，结束临时登录状态。下次启动不保留该登录；异常退出后的临时文件清理不作绝对保证。
+
+The human launches separate controller and isolated academic windows. The protocol is not an arbitrary script runner and has no direct PDF-fetch operation. Native viewer, SSO and Save As behavior still require real testing; application files alone prove none of them.
+
+## 5. 配对与人工暂停 / Pairing and human holds
+
+- 请求 ID 可交给当前对话，AP1 码和票据不可。设置中的“关闭面板并清除”只清界面，不撤销已配对连接；结束授权请用“断开此连接”或控制窗 Disconnect。
+- AP1 码 120 秒到期、只能使用一次；重新生成使旧码失效。连接最多两小时，协议空闲 30 分钟亦失效。断开、任务取消或销毁会撤销；过期重新授权，不自动试码或换浏览器。
+- 配对载体检测登录或验证码时停在原标签，提出正式人工问题。本人完成后，明确答复、同连接/同标签身份及就绪复核都通过才解除。绝不操作、重试或绕过验证码。
+- 首次确认已经解除时不再 resume；仍暂停才调用 `academic_proxy_check({ resume: true })`。普通 open/check/download 在暂停期间不操作网页或重复提问。解除返回结果，不重放导航或点击。
+- 仅开启 `allowSkipBlockedPage` 时可提供独立人工“放弃本次操作”选择，不推荐使用。取消、原生跳过、未联系到本人或仍受阻都不算成功或放弃。
+
+A pairing code authorizes a task connection, not unrestricted browsing. Human confirmation is necessary but insufficient: the same tab must still be identified and ready. Changed tabs, lost connections or missing identity fail closed. Manual DSH views do not gain an automated resume path.
+
+## 6. 收集与回执 / Collection and receipts
+
+配对、连接、打开、点击、保存是不同状态。自动偏好开启时，合格的 `academic_proxy_open` 或无 selector、非 inspect-only 的 `academic_proxy_download` 可尝试一次收集。`autoDownload: false` 只对本次 open 关闭收集，`true` 不覆盖全局关闭。
+
+条件包括核准目标或已核对 DOI 落点、可读且就绪的论文、身份元数据、原连接与标签、唯一可见且无遮挡的主 PDF，以及工作区写入能力。只自动处理同源、同标签直接锚点；跨源、新标签、表单、补充材料、歧义按钮和原生 PDF 查看器转人工。显式 selector 也必须等于唯一确认的主 PDF，没有任意点击后门。
+
+先记录文件基线，只接受新的常规 PDF。文件需稳定至少两秒、可解析且身份唯一匹配，上限 64 MiB；观察窗口有限，不无限等待另存为。明确暂存来源时收集至工作区；空来源只观察目标本身。旧文件、增长中文件、链接、加密/损坏 PDF 或身份含糊均不算成功。
+
+| 结果 | 意义 / Meaning |
 | --- | --- |
-| `toolCompatibility`: `registered` / `partial` / `unavailable` | Registration evidence for the selected `prefix`, with `scope` and `providerVerified: false`; not a live provider check. |
-| Settings `scope: profile` / tool status `scope: task` | Different registry scopes; profile evidence is not a task availability guarantee. |
-| `automaticMonitoring` / production `tools-only` | Production background page monitoring is disabled; explicit proxy tools are required. |
-| `status: clicked` after browser `clicked: true` | The browser explicitly reported the real control click; not a saved file. |
-| `metadataCaptured: true` | Article metadata entered the in-memory cache; not a completed download. |
-| `renaming.enabled` | The naming preference is on; it does not establish readiness. |
-| `renaming.ready: true` | The watcher can currently process eligible new observations; still not a saved or renamed file. |
-| `renaming.mode: ready`, with ready `false` under restrictions | The baseline exists but processing is paused; the UI shows the pause. |
-| Recent outcome `renamed` | The plugin completed its guarded same-folder name change. Confirm the file at the new basename. |
-| Unmatched, invalid, expired, unavailable, or unchanged outcome | The eligibility or filesystem conditions were not sufficient; keep the original name. |
-| No recent outcome | No eligible candidate was observed or processed; this does not prove that a download failed. |
+| `pairing-required` / `manual-surface` | 需要本人授权或打开，没有导航或保存证明 / Human action required |
+| `connected` / `opened` | 连接或页面操作确认，不是下载成功 / Connection or page only |
+| `clicked: true`, `saved: false` | 控件接受点击，不保证下载 / Click only |
+| 文件回执 `saved: true` | 新 PDF 已在工作区核验，含相对路径、文件名、大小、SHA-256 / Verified file |
+| `manual-required` / `not-saved` | 按原因转人工，不自动换工具或重试 / No automatic retry |
 
-Do not use status to bypass a browser's download UI or a human-verification page. No state promises native completion events or compatibility with every download. Live behavior depends on the browser provider, chosen filesystem, page metadata, and institution; [Compatibility](COMPATIBILITY.md) separates declarations from future deployment checks.
+`method: local-observation`、`nativeDownloadConfirmed: false` 表示文件证据，不是浏览器原生完成事件。回执说明是否保留来源、复制或已在工作区。命名只用选定字段，缺失不编造，空字段集合或全部缺失时保留安全原名；重名不覆盖。权限撤销后不为清理越权删除，可能返回 `cleanupRequired`。
 
-## Public sources
+另存为、原生查看器或文件未完成时，由本人在同页处理并选择保存位置。插件不为取得回执重放点击、重新下载或改目录。事后独立核对人工保存的文件，不等于本次自动收集成功。
 
-These are reference links, not new network research or evidence of a completed release:
+## 7. 常见情况 / Troubleshooting
 
-- [Project source and issue tracker](https://github.com/Yokhong/dsh_academic_web_proxy): public implementation and version history; local work is not automatically published.
-- [Zotero Connector proxy preferences](https://www.zotero.org/support/connector_preferences#proxies): background for institutional proxy template interaction.
-- [Zotero file renaming](https://www.zotero.org/support/file_renaming): background for naming files from bibliographic metadata. This plugin implements the five-field subset described above, not Zotero's complete template language or library behavior.
-- [pdf-lib documentation](https://pdf-lib.js.org/docs/): PDF parsing dependency documentation; this release pins `pdf-lib` in its package manifest and lockfile.
-- [dsh-builtin-browser public package metadata](https://registry.npmjs.org/dsh-builtin-browser): published browser versions. The declared peer is `0.3.x || 0.4.15`; representative interface review is not all-version or real-provider verification.
-- [Market contribution guide](https://github.com/awesome-dsh-plugin/awesome-dsh-plugin/blob/main/contributing.md): catalog contribution rules. An existing project entry normally needs no duplicate submission for a new package version.
+| 情况 | 下一步 |
+| --- | --- |
+| 手动模式无法自动检查 | 这是能力边界；如需受限操作，由人另选并授权配对载体，不自动回退 |
+| 无官方侧栏或拒绝嵌入 | 保留限制；不另启隐藏浏览器、不禁用安全策略 |
+| 请求过期、任务错误、设置未保存 | 核对原对话和保存的目标，再明确申请新请求 |
+| 配对后需人工地址或授权 | 本人导航，Edge/Chrome 在同标签再次点扩展图标 |
+| 点击后仍 `saved: false` | 核对真实下载/另存为状态，不再次点击来补回执 |
+| 没有文件或写权限 | 核对本人选择的来源、目标及宿主权限，不扫描默认个人目录 |
 
-This is an independent MIT-licensed implementation. Read [NOTICE](../NOTICE) for attribution and [VALIDATION](VALIDATION.md) for the actual scope of release verification.
+[隐私 / Privacy](PRIVACY.md) · [升级 / Upgrade](UPGRADING.md) · [验证 / Validation](VALIDATION.md)

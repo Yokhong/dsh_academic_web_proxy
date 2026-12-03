@@ -16,3 +16,7 @@ cookies*.json
 plugins/dsh-academic-web-proxy/
 *.pem
 *.key
+download_reference/
+*.pdf
+*.crdownload
+*.part

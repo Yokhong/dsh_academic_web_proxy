@@ -4,15 +4,33 @@ import { homedir } from 'node:os';
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 import { normalizeHostname, validateSchemes } from './proxy.js';
 import { DEFAULT_NAMING_FIELDS, normalizeNamingFields } from './filename.js';
+import { pickTarget } from './native-surfaces.js';
 
-export const DEFAULT_SETTINGS = Object.freeze({ enabled: true, useDefaultHostnames: true, customHostnames: Object.freeze([]), loginUrlScheme: '', proxiedUrlScheme: '', language: 'zh-CN', renameEnabled: false, namingFields: DEFAULT_NAMING_FIELDS, downloadDirectory: '' });
+export const DEFAULT_SETTINGS = Object.freeze({ enabled: true, useDefaultHostnames: true, customHostnames: Object.freeze([]), loginUrlScheme: '', proxiedUrlScheme: '', language: 'zh-CN', renameEnabled: false, namingFields: DEFAULT_NAMING_FIELDS, downloadDirectory: '', autoDownloadEnabled: true, autoDownloadFolder: 'download_reference', allowSkipBlockedPage: false, browserTarget: 'dsh' });
 const settingKeys = new Set(Object.keys(DEFAULT_SETTINGS));
+const downloadPreferenceKeys = ['autoDownloadEnabled', 'autoDownloadFolder', 'allowSkipBlockedPage', 'browserTarget'];
 const own = (object, key) => Object.prototype.hasOwnProperty.call(object, key);
 const cloneSettings = settings => ({ ...settings, customHostnames: [...settings.customHostnames], namingFields: [...settings.namingFields] });
 function plainObject(value) {
   if (value === null || typeof value !== 'object') return false;
   const prototype = Object.getPrototypeOf(value);
   return prototype === Object.prototype || prototype === null;
+}
+
+export function normalizeAutoDownloadFolder(value) {
+  const invalid = () => new TypeError('目标文件夹必须是任务工作区内的安全相对路径，不得包含绝对路径、隐藏目录、设备名或路径跳转。');
+  if (typeof value !== 'string' || !value || value.length > 512) throw invalid();
+  const folder = value.normalize('NFC').replace(/\\/g, '/');
+  const components = folder.split('/');
+  if (Buffer.byteLength(folder, 'utf8') > 512 || components.length > 8) throw invalid();
+  for (const component of components) {
+    const stem = component.split('.')[0].trimEnd();
+    if (!/^[\p{L}\p{N}_-][\p{L}\p{M}\p{N} _.-]*$/u.test(component)
+      || /[ .]$/.test(component) || component.includes('..')
+      || /^(?:con|prn|aux|nul|com[0-9¹²³]|lpt[0-9¹²³])$/i.test(stem)
+      || Buffer.byteLength(component, 'utf8') > 240) throw invalid();
+  }
+  return folder;
 }
 
 export function validateSettings(input = {}) {
@@ -52,8 +70,12 @@ export function validateSettings(input = {}) {
   if (typeof directory !== 'string' || directory.length > 2048) throw new TypeError('下载文件夹必须为本地绝对路径。');
   const downloadDirectory = directory.trim();
   if (downloadDirectory && (!isAbsolute(downloadDirectory) || /[\u0000-\u001f]/.test(downloadDirectory) || /^[\\/]{2}/.test(downloadDirectory))) throw new TypeError('下载文件夹必须为本地绝对路径，不支持网络或设备路径。');
+  const autoDownloadEnabled = own(input, 'autoDownloadEnabled') ? input.autoDownloadEnabled : DEFAULT_SETTINGS.autoDownloadEnabled;
+  const allowSkipBlockedPage = own(input, 'allowSkipBlockedPage') ? input.allowSkipBlockedPage : DEFAULT_SETTINGS.allowSkipBlockedPage;
+  if (typeof autoDownloadEnabled !== 'boolean' || typeof allowSkipBlockedPage !== 'boolean') throw new TypeError('自动下载与人工放弃选项必须为布尔值。');
+  const autoDownloadFolder = normalizeAutoDownloadFolder(own(input, 'autoDownloadFolder') ? input.autoDownloadFolder : DEFAULT_SETTINGS.autoDownloadFolder);
   validateSchemes(loginUrlScheme, proxiedUrlScheme);
-  return { enabled, useDefaultHostnames, customHostnames, loginUrlScheme, proxiedUrlScheme, language, renameEnabled, namingFields, downloadDirectory };
+  return { enabled, useDefaultHostnames, customHostnames, loginUrlScheme, proxiedUrlScheme, language, renameEnabled, namingFields, downloadDirectory, autoDownloadEnabled, autoDownloadFolder, allowSkipBlockedPage, browserTarget: pickTarget(input) };
 }
 function storeError(code, message, statusCode) {
   const error = new Error(message); error.code = code;
@@ -126,12 +148,14 @@ export class SettingsStore {
   }
   async save(next, { revision } = {}) {
     const settings = validateSettings(next);
+    const omittedPreferences = downloadPreferenceKeys.filter(key => !own(next ?? {}, key));
     if (revision !== undefined && (!Number.isSafeInteger(revision) || revision < 0)) throw new TypeError('revision 必须为非负整数。');
     return this.#enqueue(async () => {
       if (this.#loadError) throw this.#loadError;
       if (!this.#loaded) await this.#read();
       if (revision !== undefined && revision !== this.#revision) throw storeError('SETTINGS_REVISION_CONFLICT', '配置已由其他窗口修改，请重新载入后保存。', 409);
       if (this.#revision === Number.MAX_SAFE_INTEGER) throw storeError('SETTINGS_REVISION_EXHAUSTED', '配置版本号已达到上限。');
+      for (const key of omittedPreferences) settings[key] = this.#settings[key];
       const nextRevision = this.#revision + 1;
       try { await this.#write(settings, nextRevision); }
       catch { throw storeError('SETTINGS_UNAVAILABLE', '无法保存配置。'); }

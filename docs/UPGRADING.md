@@ -1,61 +1,46 @@
-# Upgrading from 0.1 or 0.2 to 0.2.1
+# Upgrade to the first-party implementation / 升级至自有浏览器实现
 
-[中文概览](../README.md) · [English overview](../README.en.md) · [Release procedure](RELEASING.md)
+[中文](../README.md) · [English](../README.en.md) · [Compatibility](COMPATIBILITY.md) · [Privacy](PRIVACY.md)
 
-升级前请备份当前 DSH profile 的插件设置。0.2.1 保留版本 1 设置封套、原有代理规则和 0.2 偏好；0.1 缺少的语言与 PDF 命名字段使用默认值，重命名不会自动开启。工具适配旧 `browser_*` 与新 `dsh_browser_*`。生产 DesktopBridge 无法证明当前任务归属，因此后台扫描、人工导航自动代理和强制展示停用；启用并配置后为 `tools-only`，须明确调用 `academic_proxy_open` / `academic_proxy_check`。这是安全降级，不是自动监控功能等价升级。
+## Before installing / 安装前
 
-## Before installing
+Privately back up the intended profile's plugin settings and retain the matching prior package. Install only a reviewed archive through the host's normal plugin management flow. This guide does not install anything, authorize a remote publication, or claim that this source is npm `latest`.
 
-1. Identify the DSH profile in which the plugin is installed. Back up its runtime `plugins/dsh-academic-web-proxy/settings.json` if present. Keep the backup private: it can contain institutional proxy templates and, after opt-in, a local directory.
-2. Keep the previously installed package available if you need a rollback. Record its version and intended host/provider versions without publishing machine-specific paths, endpoint details, or personal settings. Node.js `>=22.19` and the DSH/SDK minimum remain unchanged; the range is now `>=0.2.0-rc.2 <0.3.0 || 0.2.1-rc.2`. The exact exception is necessary because npm semver excludes later-patch prereleases from the old range. Actual isolated SDK runs cover `0.2.0-rc.2` and `0.2.1-rc.2` with browser stubs, not unverified `0.2.1-rc.3`; final source results are recorded in [Validation](VALIDATION.md). Optional browser peer is `0.3.x || 0.4.15`. Representative `0.3.1` / `0.4.15` interface review is not proof of all-version or live-provider compatibility.
-3. Build or obtain the actual `dsh-academic-web-proxy-0.2.1.tgz` from the intended source revision. Check source results in [Validation](VALIDATION.md) and the separate final archive/checksum reports. A public repository or npm version may lag local work. The published `v0.2.0` tag must not be moved or treated as containing this fix.
-4. When installation is separately authorized, use the documented plugin flow in the intended profile. For a local archive, `dsh plugin --profile your-profile add ./dist/dsh-academic-web-proxy-0.2.1.tgz` uses the source tree's archive; replace `your-profile` with the intended profile. Use the npm `0.2.1` equivalent only after that new version is actually published. Restart or reload as required by the host. These are instructions, not a claim that a live installation was performed in this work.
+升级前私下备份设置并保留对应旧包。此实现不要求安装、启用或补丁修改第三方 DSH 浏览器插件，也不自动卸载你为其他用途安装的插件。不要覆盖此前已经交付的归档或移动已有发布标签。
 
-## Settings compatibility
+## Settings remain version 1 / 配置封套仍为版本 1
 
-The persisted envelope remains `{ version: 1, revision, settings }`. The envelope version is the storage format version, not the plugin release version. Do not manually change it to `2` or `0.2.1`.
+The envelope remains `{ version: 1, revision, settings }`; `version` is not the package version. Valid 0.1/0.2 proxy rules, hostname lists, language, source directory, rename switch and selected filename fields remain intact. Loading fills missing defaults in memory without rewriting the original file. A later valid save persists them with revision checks.
 
-Existing `enabled`, `useDefaultHostnames`, `customHostnames`, `loginUrlScheme`, and `proxiedUrlScheme` values are preserved. A valid 0.1 settings object missing the language and naming fields receives these defaults; a valid 0.2 object retains its saved values:
+旧配置仍有效；加载不静默重写。旧客户端省略的新偏好应保留已保存值，过期 revision 不得覆盖他人修改。损坏或缺少 settings 对象不等于“重置为默认值”。保留备份后再处理损坏文件。
 
-```json
-{
-  "language": "zh-CN",
-  "renameEnabled": false,
-  "namingFields": ["title", "year", "platform"],
-  "downloadDirectory": ""
-}
-```
+| Preference / 偏好 | Missing-field default / 缺失时默认 | Review after upgrade / 升级后确认 |
+| --- | --- | --- |
+| `browserTarget` | `dsh` | Manual plugin view, not an inherited third-party browser connection / 手动面板，不继承旧浏览器连接 |
+| `autoDownloadEnabled` | `true` | Conditional only; manual DSH surfaces cannot automate / 仅满足条件时尝试，手动视图不自动下载 |
+| `autoDownloadFolder` | `download_reference` | Relative to the current task workspace / 相对当前任务工作区 |
+| `allowSkipBlockedPage` | `false` | No abandon option by default / 默认不提供放弃选项 |
 
-The first successful settings save persists the expanded object using the existing revision and atomic-save mechanism. A malformed or unsupported settings file is reported; do not overwrite it blindly to make a warning disappear. A settings POST missing `settings` is rejected rather than treated as a reset. Restore a known-good backup or repair a malformed file only after preserving the original.
+Missing 0.1 language/naming preferences retain the original defaults: `zh-CN`, renaming off, `title/year/platform`, and an empty `downloadDirectory`. Existing values, including an empty field selection, are not replaced.
 
-Language and naming preference changes preserve proxy pending-human-action and redirect loop-guard state. Do not use a preference toggle as a way to clear a login/challenge block. A naming watcher reconfiguration can establish a new filesystem observation baseline; its pending download observations are distinct from pending proxy handoff and loop-guard records.
+## Reauthorize the chosen surface / 重新授权选定载体
 
-## Behavior and status changes
+1. Review the saved proxy rules, selected surface and automatic-download preference. Do not infer a successful migration from a visible settings card alone.
+2. For DSH manual views, create a request with `academic_proxy_open` and open it through the plugin's human UI. The sidebar requires the official slot; webpage framing may be refused.
+3. For Edge/Chrome, load the bundled extension in the intended existing profile, authorize the intended current tab and pair its controller. For Electron, personally launch the bundled application and pair its control window. Follow [Usage](GUIDE.md); no arbitrary browser or substitute profile is launched automatically.
+4. Issue a fresh academic request after pairing. Pairing is not navigation and does not replay the earlier request. Existing session cookies stay under the chosen browser's control; the plugin does not import, copy or expose them.
 
-- Production DesktopBridge has `taskScoped: false`; profile identity does not prove task ownership. Version 0.2.1 does not scan windows/pages to recover ownership, redirect manual navigation, collect background page metadata, or force tab presentation. Use explicit proxy tools, then leave login/challenge handling to the human in the same original tab.
-- Host `ctx.tools.get` and `execute` preserve approval, token, agent, and signal context. Modern `dsh_browser_*` takes priority; missing modern members, denial, and cancellation do not fall back to legacy tools. A single operation keeps its selected family.
-- Provider restriction granularity is not upgraded by the plugin: representative `0.3.1` restrict is plugin-wide, while `0.4.15` restrict is task-scoped.
-- `toolCompatibility` reports `registered`, `partial`, or `unavailable`, `prefix`, `scope`, and `providerVerified: false`; it reports registration, not live-provider success. Settings `scope: profile` is not the same guarantee as a task status check.
-- `automaticMonitoring` is separate from tool registration. `renaming.enabled`, `renaming.ready`, and `renaming.mode` are also separate: a restricted watcher can remain in mode `ready` while ready is `false`, displayed as paused.
-- Before a final download click, login/challenge checks always run again, even after metadata capture. Blocks stop without extra page access. Only explicit browser `clicked: true` is click success; neither that nor captured metadata proves saving or renaming.
+需重新确认载体和当前标签授权。旧工具名字、旧配对、旧 profile 状态或旧测试通过，都不能替代当前任务的同意与能力检查。跨源跳转失去授权时由人重新操作；不自动扩大权限。
 
-## Confirm the upgrade
+## Behavior changes / 行为变化
 
-The following checks are for a separately authorized acceptance run, not completed results:
+- Only an explicitly requested, identified article and its confirmed visible primary-PDF control are eligible. Even a supplied selector is not permission to click arbitrary links. 打开可传 `autoDownload: false` 单次只浏览，`true` 不覆盖全局关闭。
+- On login or CAPTCHA, stop in the original tab. A real human confirmation and same-tab ready check are required; use `resume: true` only while still held. There is no automatic replay. 跳过、取消、超时不是成功；放弃仅在允许提供时由人明确选择。
+- `downloadDirectory` is an optional explicit absolute staging source, not the destination. Empty observes only the workspace destination. `autoDownloadFolder` never changes a browser's global download setting. 需要另存为时由人选择；插件不搜索默认 Downloads 或桌面。
+- Saving still requires a verified new-file receipt, not a click, viewer or pairing success. Workspace collection preserves the source; legacy in-place renaming is a separate optional function. 二者不应混同。
 
-- Confirm prior templates, default-group switch, and custom hostnames are intact. Do not publish actual template values.
-- Switch among `zh-CN`, `zh-TW`, and `en-US`, wait for a successful save, and confirm persistence. Check language/naming changes leave proxy pending/loop-guard records intact and missing-`settings` POSTs leave stored configuration unchanged.
-- Confirm renaming is off and the folder is empty for a migrated 0.1 configuration unless you explicitly saved different values in 0.2. Existing 0.2 preferences must not silently reset.
-- Confirm settings profile registration is distinguished from task registration, no live-provider verification is implied, and production mode is `tools-only` when enabled/configured. Manual navigation must not cause background redirects or forced presentation.
-- If opting into naming, choose a local absolute folder, select filename fields, and wait for `renaming.ready: true`. Before the download, capture article metadata through the explicit download-tool flow. Existing files and downloads already in progress remain excluded.
-- Verify an eligible download and an expected skip on the intended browser/filesystem only when separately authorized. A click, preview, metadata record, or ready status is not a saved or renamed file. The unchanged algorithm still requires an observed temporary file, a matching final PDF stable for at least two seconds, no more than 64 MiB, and a unique prior metadata match; it is not a native completion event.
+## Rollback / 回退
 
-Changing naming settings, restarting, or disabling and re-enabling the watcher does not apply rules retroactively. Files already renamed are not renamed again when naming fields change, and browser download-history paths are not updated.
+Stop the plugin through the host and disconnect its controllers before rollback. Retain the current settings privately, reinstall the intended prior package, and restore that version's matching backup. Older validators may reject newly saved fields even though the envelope stays version 1. Do not delete the only configuration copy to hide an error.
 
-## Rollback
-
-Do not feed a 0.2/0.2.1 settings object to 0.1 without a backup plan: 0.1 validates a fixed set of fields and can reject the added language and renaming keys even though the envelope remains version 1. Version 0.2.1 does not require a new settings schema relative to 0.2.0, but downgrading to 0.2.0 also removes the modern-tool fix and tools-only safety change.
-
-Stop the plugin through the host, preserve current settings privately, reinstall the known prior package, and restore a matching pre-upgrade backup while the plugin is stopped. Reload and verify the intended configuration. If no backup exists, do not delete the only current copy; prepare and validate a compatible configuration from a preserved copy before use.
-
-Rollback does not undo filenames already changed. The renamer does not maintain a persistent original-name history. Keep any personal file backup independently of package rollback.
+回退不会撤销已复制文件、已完成改名、浏览器登录状态或宿主日志；关闭设置也不等于清除这些数据。重新启用旧版浏览器能力需要单独核对，不能复用本实现的配对授权。

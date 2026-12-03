@@ -1,67 +1,72 @@
-# Releasing 0.2.1
+# Releasing the first-party implementation / 发布自有浏览器实现
 
-[GUIDE](GUIDE.md) · [Compatibility](COMPATIBILITY.md) · [Validation report](VALIDATION.md) · [Upgrading](UPGRADING.md)
+[中文](../README.md) · [English](../README.en.md) · [Validation](VALIDATION.md) · [Privacy](PRIVACY.md)
 
-This procedure prepares source and an installable package for review. A local build, test run, or documentation update does not publish anything. GitHub source, a release tag/asset, npm publication, and a catalog change are separate actions. No remote publication, live installation, real account, paper, or download acceptance is performed as part of this documentation work.
+This is a maintainer checklist, not authorization to publish. The source manifest version is not evidence that this version is absent from a registry or already released. Do not install into a live profile, log into an account, publish remotely, move a tag or replace an existing asset without separate approval.
 
-## Prepare the source
+本文仅说明流程。本实现与此前交付的 0.3.0 包物理分开；不覆盖旧包、不沿用旧验证结果，也不声称自己是 npm `latest`。如果相同 npm 版本已发布，应先选用新的未发布版本并重新冻结全部产物，不尝试覆盖。
 
-Use a complete source checkout containing `scripts`, `test`, and the lockfile. Confirm the intended release revision and that `package.json`, `package-lock.json`, and `CHANGELOG.md` agree on `0.2.1`. The package remains `dsh-academic-web-proxy`; the repository is `Yokhong/dsh_academic_web_proxy`. The underscore/hyphen difference is intentional.
+## 1. Freeze this source / 冻结本实现
 
-The new fix must receive a new `v0.2.1` tag and npm `0.2.1`. Do not move, overwrite, or relabel the already published `v0.2.0` tag, or imply that installing npm `0.2.0` includes these fixes. Do not claim `0.2.1` is publicly available before publication is confirmed.
+- Confirm the manifest, lockfile, checks, documentation and intended version agree. The package must not require another DSH browser plugin or its patch.
+- Include the bundled `browser-kit` and `electron` application resources needed at runtime. Electron runtime binaries, personal profiles and credentials do not belong in the package.
+- Review exactly seven protocol operations, task/connection isolation, one-use pairing, manual DSH surfaces, human verification, and no replay after uncertainty. Keep source-level and live-test claims separate.
+- Confirm old configuration migration, new defaults, public tool names and optional naming behavior. Review Chinese and English steps against the actual UI labels.
 
-Keep Node.js `>=22.19` and the original DSH/SDK minimum with range `>=0.2.0-rc.2 <0.3.0 || 0.2.1-rc.2`. npm semver excludes the later-patch prerelease from the old range; the explicit exception covers the actual isolated real-SDK `0.2.1-rc.2` run, alongside `0.2.0-rc.2`, without admitting unverified `0.2.1-rc.3`. Browser responses in those SDK runs remain stubs; final source results are recorded in [Validation](VALIDATION.md). The optional `dsh-builtin-browser` peer is `0.3.x || 0.4.15`; representative `0.3.1` / `0.4.15` interface review is not an all-version test claim. The PDF dependency and lockfile must be present for clean source installs.
-
-Review both READMEs and [GUIDE](GUIDE.md) against the final implementation:
-
-- Legacy `browser_*` and modern `dsh_browser_*` tools dispatch through host `ctx.tools.get` / `execute` with approval, token, agent, and signal context. Partial modern registration, denial, or cancellation cannot trigger legacy fallback; an operation does not switch families.
-- Production DesktopBridge cannot prove current-task ownership. Background scanning, automatic proxy redirects, background metadata capture, and forced presentation are disabled; enabled/configured mode is `tools-only`. Manual navigation requires explicit proxy tools. This is a safety change, not feature parity. Preserve provider policy limits, including plugin-wide restrict in representative `0.3.1` versus task-scoped restrict in `0.4.15`.
-- Registration evidence (`toolCompatibility`, including `providerVerified: false` and profile/task scope), `automaticMonitoring`, and `renaming.enabled` / `renaming.ready` / `renaming.mode` are separate. Settings-page profile scope is not a current-task guarantee.
-- Final clicks always recheck login/challenge and require explicit `clicked: true`; blocked pages are not touched again to force handoff. Clicks do not prove saved files.
-- Existing 0.1/0.2 settings remain compatible. Language/naming edits preserve proxy pending/loop-guard state; missing-`settings` POSTs are rejected, not resets.
-- Conservative renaming remains opt-in with an explicit local folder, observed temporary file, disappearance, matching final PDF stable for at least two seconds, maximum 64 MiB, prior unique metadata, and no overwrite. It is neither a native completion event nor support for every download.
-
-Do not include runtime settings, real institutional templates, actual user directory paths, credentials, cookies, browser endpoint details, personal PDFs, raw personal logs, or generated dependency folders in published source or artifacts. Keep synthetic validation fixtures clearly separate from private data.
-
-## Build and inspect
-
-From the source root:
+在完整源码根运行并保留脱敏结果：
 
 ```sh
 npm ci --ignore-scripts
 npm run check
 npm test
-mkdir dist
-npm pack --pack-destination dist
-npm pack --dry-run --json
+npm pack --dry-run --ignore-scripts
+npm pack --pack-destination .
 ```
 
-Reuse `dist` if it already exists. `npm pack` runs `prepack`, which repeats required checks and tests. The expected archive is `dist/dsh-academic-web-proxy-0.2.1.tgz`. Inspect the actual archive; record its integrity/hash, size, and file count from that artifact, not an earlier release. Final validation placeholders must be filled only after the source and artifact are frozen.
+The final pack must run the package's normal prepack validation. Do not build from an extracted runtime-only tarball if its source checks/tests are absent. Record actual commands, host/SDK versions, counts and exclusions in [Validation](VALIDATION.md); a command appearing here is not a completed test.
 
-The runtime payload should contain the manifest, runtime source, client entry, Cordis patch, documentation, license, and notice. Development test/check scripts and the source lockfile are not runtime payloads. Because `prepack` references source-only scripts, rebuild or publish from the complete source checkout rather than an extracted runtime tarball.
+## 2. Keep the new delivery separate / 使用独立交付目录
 
-An isolated npm install and host-contract smoke check using real SDK packages plus browser stubs must be labeled as such. It is not a live DSH CLI installation or real browser provider test. Keep final automated matrices, settings migration results, SDK/stub results, artifact inspection, and privacy review in [Validation](VALIDATION.md). Do not copy 0.2.0 counts or treat an in-progress run as passed.
+The planned layout under the project parent is:
 
-Live host installation and browser/filesystem acceptance are separate, explicitly authorized work. Follow [Compatibility](COMPATIBILITY.md) only in that authorized environment; until exercised, settings-window rendering, SSO/CAPTCHA handoff, real saving, and provider behavior remain unverified. Local Windows results do not establish Linux/macOS behavior. CI workflow files are not successful hosted runs.
-
-## Public source, npm, and release assets
-
-After review and authorization, publish the exact validated 0.2.1 source and create its new tag. Before npm publication, confirm permission to publish the exact package name. A public metadata lookup does not establish package ownership. The repository field must point to `https://github.com/Yokhong/dsh_academic_web_proxy`.
-
-Publish npm `0.2.1` from the checked source through the maintainer's authorized release process, then verify the published version and payload before recommending the install command:
-
-```sh
-dsh plugin --profile your-profile add dsh-academic-web-proxy@0.2.1
+```text
+native/                                  reviewed first-party source
+first-party/publish/dsh-academic-web-proxy/ clean GitHub source root
+first-party/dist/                        verified archives and reports
 ```
 
-If the npm name must change, update the manifest, matching lockfile package entry, Cordis bundle resolution name, and install examples together in a separately scoped change. A source repository name and npm name need not be identical.
+这些是交付位置约定，不表示文件已经生成。原有 `work/`、`publish/`、`dist/` 和已交付归档保持不动。GitHub 应上传新 clean root 的内部内容，保留 `.github` 等隐藏文件，不带外层包装目录。
 
-A GitHub Release `.tgz` is an alternative distribution artifact, not npm publication. Upload only the inspected archive and verify the actual asset URL before documenting it; do not invent a URL from a planned tag. A `/releases/latest/download/` URL needs a stable version-free asset basename; otherwise use the verified versioned asset URL. None of these actions occurs merely by running the local build steps.
+Before finalizing, inspect the actual tarball and source ZIP, compare their file bytes to the frozen source, and write checksums for the final archive bytes. Verify the extension manifest/resources and Electron relative imports are included. Do not attach private build or audit folders merely because they contain useful logs.
 
-## Existing market entry
+Exclude `node_modules`, caches, private artifacts, pairing codes/tickets, local settings, browser profiles, cookies, institution templates, signed document URLs, real papers and unredacted environment details. Test fixtures must be recognizably synthetic. A local artifact scan does not cover npm/GitHub metadata or old releases.
 
-If the project already has a market entry, releasing a new package version normally does not require another entry or duplicate submission. If its original catalog PR is still open, continue that PR instead of submitting a duplicate. Update the existing entry only if its description or distribution URL genuinely needs to change, using the market's current contribution rules and a separate authorized change. In particular, any old automatic-monitoring promise should not remain in a description of 0.2.1.
+## 3. GitHub and Release / 仓库与发行页
 
-Do not treat a market listing as a security audit, npm publication, or live compatibility verification. A separate maintainer submission draft is not a published catalog change and should not be copied wholesale into the catalog. This work performs no market PR, registry change, release upload, or remote publication.
+1. Compare the clean source against the intended repository branch; preserve its `.git` and unrelated user changes. Do not upload the old dependency-based tree by mistake.
+2. Commit and push only with authorization. Run the configured checks on that exact commit; a green run from an earlier implementation is not acceptance.
+3. Create a new, unused release tag at the verified commit. State the first-party architecture, default manual DSH behavior, browser prerequisites, human pairing and unverified live cases in both languages.
+4. Attach only the final reviewed archives, checksums and redacted release evidence. Download the public assets and compare their bytes before using their URLs elsewhere.
 
-Reference links for the maintainer's later release work: [project](https://github.com/Yokhong/dsh_academic_web_proxy), [market contribution guide](https://github.com/awesome-dsh-plugin/awesome-dsh-plugin/blob/main/contributing.md), and [npm discovery](https://github.com/awesome-dsh-plugin/awesome-dsh-plugin/blob/main/scripts/probe-npm.mjs). These links were not used for new network research in this task.
+不要移动旧标签、偷偷替换同名旧附件，或把未测试的机构登录、扩展授权、Electron 保存窗口写成已验证。真实测试如果需要本人登录或验证码，必须由本人处理。
+
+## 4. npm / 注册表
+
+First verify package-name ownership, current published versions, manifest repository metadata and the intended dist-tag. The existing package name does not authorize reusing a published version. Login, 2FA and publication confirmation are human steps; do not expose their data to the model or public logs.
+
+After the Release asset exists and its bytes match the reviewed tarball, use its actual public HTTPS URL. Do not construct a future URL or publish an unverified rebuilt archive. For example, with the actual URL assigned by the maintainer:
+
+```powershell
+$releaseUrl = '<actual public HTTPS URL of the verified release .tgz>'
+npm publish $releaseUrl --dry-run --access public --tag latest --ignore-scripts
+```
+
+Only after explicit publication approval, publish the same URL without `--dry-run`. Verify the resulting version, dist-tag, repository, integrity and downloaded tarball bytes. A successful dry run is not publication. `--ignore-scripts` here is appropriate only because the exact archive's prepack validation was already completed before freezing it.
+
+使用公开附件 URL 可以避免把本机发布路径作为来源写入新包元数据，但仍须检查实际注册表结果。npm 账号/维护者邮箱等平台字段并不由包内是否填写作者邮箱决定；新版本也不会清除旧版元数据。
+
+## 5. Market and handoff / 市场与交付
+
+Check the current index and any existing submission before acting. If the repository is already listed, do not open a duplicate entry merely for an update. If a prior submission is still pending, update that submission as appropriate. Follow the current market rules rather than assuming a historical PR state or schema.
+
+The final handoff should identify the exact source commit, archive hashes, completed local/hosted checks, live cases actually performed, outstanding limitations and publication state. If nothing was published, say so. Do not present one implementation's counts as another implementation's results.

@@ -13,12 +13,12 @@ The 47 default hostnames are factual configuration entries for public academic
 websites. They are listed in src/default-hostnames.js. Institutional proxy
 templates are not included as defaults; both template fields start empty.
 
-The desktop compatibility adapter was independently written for the
-dsh-builtin-browser 0.3.1 bridge protocol and DSH Desktop 2.0.17 DOM markers.
-No DSH desktop code or browser binaries are bundled. Peer packages retain
-their respective licenses. DSH public project:
+The browser companion and optional Electron entry are part of this project.
+No third-party DSH browser plugin, DSH desktop code, or browser binaries are
+bundled. The optional manual sidebar entry uses DSH's public client API.
+Peer packages retain their respective licenses. DSH public project:
 https://github.com/deepseek-ai/deepseek-harness
 
-Version 0.2 uses pdf-lib (MIT) as an installed dependency to read local PDF
+This package uses pdf-lib (MIT) as an installed dependency to read local PDF
 metadata. Its source and license are distributed by that dependency:
 https://github.com/Hopding/pdf-lib

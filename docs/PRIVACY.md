@@ -1,48 +1,42 @@
-# Privacy and local data
+# Privacy and authorization / 隐私与授权
 
-[中文概览](../README.md) · [English overview](../README.en.md) · [GUIDE](GUIDE.md)
+[中文](../README.md) · [English](../README.en.md) · [Usage](GUIDE.md)
 
-The plugin uses host browser tools and an explicitly chosen local download folder. It does not send telemetry, collect login credentials, export browser cookies, upload PDFs or article metadata, or use cloud services for filename generation. Normal browser requests still go to the article site and any institutional proxy or SSO service you configure.
+## Data and scope / 数据与范围
 
-## Task ownership and browser access
+- **Saved preferences:** institution-provided templates, exact hosts, language, selected surface, local staging path, relative destination and filename choices. These may identify an institution, computer layout or research interest. 设置及备份应私下保存。
+- **Task pairing:** a public request ID identifies a request; the private AP1 code and connection ticket authorize one selected client for that task. Settings displays the code only to the human. Never paste codes or tickets into chat, screenshots or issues. 请求编号不是私密码，也不是已打开网页的证明。
+- **Authorized page:** bounded page state, URL, article metadata and real PDF-control information support the seven fixed academic operations. There is no general script, password-input reader, cookie-export or direct-download command. 固定操作不提供任意页面控制。
+- **Files:** destination/source baselines and eligible PDF bytes support matching, copying and hashing. A filename, title and receipt can still reveal research data. 不把文件名或回执视为天然不敏感。
 
-Version 0.2.1 calls the selected legacy `browser_*` or modern `dsh_browser_*` family through host `ctx.tools.get` and `execute`, preserving approval, token, agent, and signal context. Missing modern members, denial, or cancellation do not trigger a legacy fallback, and an operation does not switch families. Provider policies still apply at their own granularity: representative browser `0.3.1` restrict is plugin-wide; `0.4.15` restrict is task-scoped. The plugin does not strengthen the older provider's isolation implementation.
+The plugin does not send telemetry or upload PDFs. This is not a claim that the chosen website, institution, browser or host stores nothing. Browser requests still reach the chosen sites, and DSH may retain tool results in conversations or logs.
 
-The production DesktopBridge has `taskScoped: false`; knowing the profile does not prove current-task page ownership. Version 0.2.1 therefore does not scan browser windows/pages in the background, automatically redirect manual navigation, collect background ready-page metadata, or force a login/challenge tab into view. Enabled/configured operation is `tools-only`. Use explicit `academic_proxy_open` / `academic_proxy_check`, and leave a blocked page untouched for the human rather than performing extra probes for presentation.
+插件不代填凭据、不解决或绕过验证码。你在网站中手动输入的信息仍由该网站及浏览器处理；“不导出 Cookie”不表示浏览器不使用 Cookie 完成正常登录。
 
-## Persisted settings
+## Surface-specific boundaries / 各载体边界
 
-Settings are saved under `plugins/dsh-academic-web-proxy/settings.json` in the current DSH profile. This is runtime data, separate from the source repository and package. It includes proxy templates, custom hostnames, language, the renaming switch, selected filename fields, and the chosen download directory. Proxy templates and directory paths can identify an institution or local machine; keep the file and any backups private.
+**DSH views:** the Settings panel uses a sandboxed iframe; the conversation sidebar uses the host's official Browser slot after a human click. Neither gives this plugin cross-origin DOM or permission to disable framing protection. The Desktop sidebar prohibits downloads, and sites may reject Web embedding, including SSO. Manual browsing is not evidence that automated inspection is available.
 
-The authenticated settings UI must read and edit these values. The status endpoint and `academic_proxy_status` do not return configured template strings or the absolute download directory. They separate tool registration evidence, automatic monitoring, human-action state, and bounded renaming outcomes. `providerVerified: false` is not a live-provider check. Settings status has `scope: profile`, whereas the academic status tool has `scope: task`; profile registration does not guarantee current-task access. This distinction does not make the settings file secret from users or administrators who can access the same profile.
+**Existing Edge/Chrome profile:** the human loads the bundled extension and grants its action access to the intended current tab. This uses that browser's existing login state without reading profile files or copying credentials. The controller requires an explicit matching browser brand report, which is a compatibility check, not identity authentication. It is not all-tabs/all-sites authority. A navigation or permission change may require a fresh human grant; another tab or profile is not silently substituted.
 
-Existing 0.1/0.2 settings remain compatible. Language/naming edits preserve proxy pending-human-action and loop-guard state; an invalid settings POST without `settings` is rejected rather than resetting configuration. Renaming observer baseline changes are separate from proxy state.
+**Standalone Electron:** the human launches the bundled application separately. Its academic page is isolated from the controller and is not a copy of a personal Edge/Chrome profile. Login and download dialogs remain human operations. Do not assume it has the same sign-in state as your regular browser.
 
-Do not put actual institutional schemes, local download paths, credentials, browser cookies, runtime settings, private endpoint details, or raw personal logs into source files, issue examples, screenshots, release archives, or catalog YAML. Documentation uses fictional institution domains and synthetic paper metadata only.
+现有浏览器的登录状态留在原浏览器；独立应用不接管个人设定档。DSH 手动视图、浏览器扩展及独立应用是不同安全边界，不能因为某个载体受阻就自动切换到另一个。
 
-## Metadata and file access
+## Local pairing channel / 本机配对通道
 
-The download tool reads bibliographic metadata from the current task's article page before clicking its visible control, including citation/DC/PRISM fields and bounded ScholarlyArticle JSON-LD. There is no production background DesktopBridge capture. Login and challenge checks run again immediately before the final click, even after metadata capture; detection stops further blocked-page access. The plugin does not read password inputs for naming, submit login forms, or solve verification challenges. Explicit `clicked: true` is only click evidence, not proof of a saved file.
+The broker accepts only the fixed protocol for the task's selected client. AP1 codes expire after 120 seconds and are one-use; reissuing invalidates the previous code. Connections are bounded by idle and absolute lifetimes and are revoked on disconnect, cancellation or disposal. The extension origin is bound at pairing; ordinary webpages are not authorized clients.
 
-After opt-in, the watcher lists the selected local folder and observes supported new temporary downloads. It does not recursively scan subfolders or rename files that existed when the baseline was created. It reads only an eligible final PDF for identity validation, with a 64 MiB maximum. Parsing is local and does not OCR pages or send contents to a metadata service. The PDF Info title/DOI is matched against already captured article metadata; file dates are not used as publication years.
+配对信息具有授权效力，即使传输只在本机也必须保密。泄露或选错任务时在设置或控制器中断开，再为正确任务重新配对；不要把码发给代理代输。关闭设置或清除码的显示不等于断开。页面身份、权限或结果不确定时停止，不因“本机通信”而信任任意结果。公开 URL 的语法检查不是 DNS 公网地址或 DNS 重绑定隔离的证明。
 
-The configured folder is the scope of observation. The unchanged filesystem heuristic cannot prove which application or browser task created every new file in that folder. A file must still meet all temporary-file, timing, PDF, and unique metadata conditions in [GUIDE](GUIDE.md); choose a dedicated folder if you need clearer operational separation. This is not a native download-completion event or evidence that every download can be renamed. `renaming.enabled`, `renaming.ready`, and `renaming.mode` describe different aspects of this watcher; a restriction can leave mode `ready` but ready `false`.
+## PDF handling / PDF 处理
 
-## In-memory retention and status
+`autoDownloadFolder` is a safe relative destination under the current task workspace. `downloadDirectory` is an optional explicit absolute source; empty means observing only the destination. No setting redirects global browser downloads or enables a search of default Downloads/Desktop folders. Only a new, stable, parseable, identity-matched PDF qualifies for a receipt. Existing targets are not overwritten and the source is retained.
 
-| Data | Retention and use |
-| --- | --- |
-| Article metadata | At most 100 records; records expire after 30 minutes without refresh. Used for matching and filename fields. |
-| Pending download observations | At most 100 records; expire after 30 minutes. Used to connect an observed temporary file with its stable final name. |
-| Recent renaming outcomes | At most ten records in memory; basenames and missing-field indicators only, without absolute paths. Cleared on restart or relevant watcher reconfiguration. |
-| Directory baseline and observed names | In memory for the current observation generation and refreshed on scans; used to exclude existing files and detect supported newly appearing temporary downloads. |
+目录中的文件不自动带有浏览器任务来源证明。基线与身份匹配是保守的文件观察，不是原生下载完成事件。旧监测器可能在明确来源目录内改名，与工作区复制不同。关闭偏好不会撤销已完成的文件操作；权限撤销后也不会为清理而越权删除文件。
 
-These records are not a persistent download history. Status can expose paper titles through generated basenames. If the user or agent reads that status, the host may retain the tool result in its ordinary conversation history; the plugin does not control the host's logging or retention. Avoid sharing such output without checking it for personal research details.
+## Sharing and publication / 反馈与发布
 
-## File changes and browser state
+Share only redacted version/state names and a minimal reproduction. Exclude pairing codes, tickets, credentials, cookies, institution templates, full local paths, signed PDF URLs, real papers, raw logs and personal browser-profile data. Review screenshots for tab titles, account names and pairing text before sharing.
 
-A successful rename changes the filename in the same folder using an exclusive hard link and removal of the old name. Existing destinations are not overwritten. The plugin does not change the PDF's content, move it to another folder, rewrite browser download history, or synchronize filenames with later metadata edits. A browser history action can therefore retain a stale original path.
-
-Stopping or disabling the plugin releases its monitoring resources; existing browser tabs, saved files, and runtime settings remain. Uninstalling the package does not promise to erase settings or backups maintained by the host. Manage those files through the current profile's normal data controls after preserving any configuration you still need.
-
-See [Upgrading](UPGRADING.md) for settings backup requirements and [Validation](VALIDATION.md) for checks required before sharing a release. This documentation work does not access real profiles, credentials, cookies, browser endpoints, accounts, or papers.
+包体不写邮箱，不保证 npm 或 GitHub 平台元数据没有账号、邮箱或历史路径。新版本不会删除旧记录。发布隐私需要核对实际远端产物和元数据，不能用本地源码扫描代替；本文不授权改写历史、撤包或修改账号。

@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, readFile, readdir, writeFile, rm } from 'node:fs/promises';
 import { resolve, join, relative, isAbsolute } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { DEFAULT_SETTINGS, SettingsStore, validateSettings } from '../src/settings.js';
+import { DEFAULT_SETTINGS, SettingsStore, normalizeAutoDownloadFolder, validateSettings } from '../src/settings.js';
+import { createHandlers } from '../src/routes.js';
 
 const root = fileURLToPath(new URL('./tmp/', import.meta.url));
 async function fixture(t) {
@@ -27,6 +28,9 @@ test('version 0.1 settings migrate safely to disabled naming and an independent 
   assert.equal(migrated.language, 'zh-CN');
   assert.equal(migrated.renameEnabled, false);
   assert.equal(migrated.downloadDirectory, '');
+  assert.equal(migrated.autoDownloadEnabled, true);
+  assert.equal(migrated.autoDownloadFolder, 'download_reference');
+  assert.equal(migrated.allowSkipBlockedPage, false);
   assert.deepEqual(migrated.namingFields, ['title', 'year', 'platform']);
   assert.equal(migrated.loginUrlScheme, login);
   migrated.namingFields.push('author');
@@ -41,7 +45,7 @@ test('version 0.1 settings migrate safely to disabled naming and an independent 
 test('version 0.2 settings retain language, naming choices and revision without rewriting', async context => {
   const { filePath, directory } = await fixture(context);
   const legacy = {
-    ...DEFAULT_SETTINGS, enabled: true, useDefaultHostnames: false,
+    enabled: true, useDefaultHostnames: false,
     customHostnames: ['journals.example.org'], loginUrlScheme: login,
     proxiedUrlScheme: 'https://%h.proxy.example.edu/%p', language: 'zh-TW',
     renameEnabled: true, namingFields: ['author', 'year', 'venue'], downloadDirectory: directory,
@@ -49,12 +53,115 @@ test('version 0.2 settings retain language, naming choices and revision without 
   const original = JSON.stringify({ version: 1, revision: 12, settings: legacy });
   await writeFile(filePath, original);
   const store = new SettingsStore({ filePath });
-  assert.deepEqual(await store.load(), legacy);
+  assert.deepEqual(await store.load(), { ...DEFAULT_SETTINGS, ...legacy });
   assert.equal(store.revision, 12);
   assert.equal(await readFile(filePath, 'utf8'), original);
   const saved = await store.save({ ...store.get(), language: 'en-US' }, { revision: 12 });
   assert.equal(saved.revision, 13);
-  assert.deepEqual(await new SettingsStore({ filePath }).load(), { ...legacy, language: 'en-US' });
+  assert.deepEqual(await new SettingsStore({ filePath }).load(), { ...DEFAULT_SETTINGS, ...legacy, language: 'en-US' });
+});
+
+test('workspace collection defaults persist without creating a destination folder', async context => {
+  const { filePath, directory } = await fixture(context);
+  const store = new SettingsStore({ filePath });
+  await store.load();
+  assert.equal(store.get().autoDownloadEnabled, true);
+  assert.equal(store.get().autoDownloadFolder, 'download_reference');
+  assert.equal(store.get().allowSkipBlockedPage, false);
+  assert.deepEqual(await readdir(directory), []);
+  const preferences = { autoDownloadEnabled: false, autoDownloadFolder: 'papers\\2026', allowSkipBlockedPage: true };
+  await store.save({ ...store.get(), ...preferences }, { revision: 0 });
+  const persisted = JSON.parse(await readFile(filePath, 'utf8'));
+  assert.equal(persisted.version, 1);
+  assert.equal(persisted.revision, 1);
+  assert.equal(persisted.settings.autoDownloadFolder, 'papers/2026');
+  assert.equal(persisted.settings.autoDownloadEnabled, false);
+  assert.equal(persisted.settings.allowSkipBlockedPage, true);
+  assert.deepEqual(await new SettingsStore({ filePath }).load(), persisted.settings);
+  assert.deepEqual(await readdir(directory), ['settings.json']);
+});
+
+test('workspace folder validation accepts only bounded safe relative components', () => {
+  for (const [input, expected] of [
+    ['download_reference', 'download_reference'], ['papers/2026', 'papers/2026'],
+    ['papers\\2026', 'papers/2026'], ['参考文献/工程 2026', '参考文献/工程 2026'],
+    ['Cafe\u0301/papers-v2.1', 'Café/papers-v2.1'], ['_papers/-references', '_papers/-references'],
+  ]) assert.equal(normalizeAutoDownloadFolder(input), expected);
+  for (const input of [
+    undefined, null, true, 12, [], {}, '', ' ', '.', '..', '../papers', 'papers/../other',
+    './papers', 'papers/.', '.git', 'papers/.hidden', 'papers/..name', 'papers/name..other',
+    '/papers', '\\papers', 'C:\\papers', 'C:papers', '//server/share', '\\\\server\\share', '\\\\?\\C:\\papers',
+    'papers:stream', 'papers/file:stream', 'papers//more', 'papers/', 'papers\\',
+    ' papers', 'papers ', 'papers/ leading', 'papers/trailing ', 'papers.', 'papers/ending.',
+    'CON', 'con.txt', 'PrN', 'AUX', 'NUL', 'com1', 'LPT9.pdf', 'COM¹', 'LPT².log', 'NUL .txt', 'COM1  .data',
+    'CLOCK$', 'CONIN$', 'CONOUT$', 'https://example.org', '%2e%2e', 'papers?download', 'papers*',
+    'papers|other', 'paper<one>', 'paper"one', 'paper\nname', 'paper\0name', 'paper\u202ename',
+    'paper\u200bname', 'papers／other', 'papers＼other', 'a'.repeat(241), '中'.repeat(81),
+    Array(9).fill('papers').join('/'), Array(3).fill('a'.repeat(180)).join('/'),
+  ]) assert.throws(() => normalizeAutoDownloadFolder(input), TypeError, JSON.stringify(input));
+  for (const field of ['autoDownloadEnabled', 'allowSkipBlockedPage']) {
+    for (const value of [undefined, null, 'true', 1, [], {}]) assert.throws(() => validateSettings({ [field]: value }), TypeError);
+  }
+});
+
+test('an old client cannot reset saved download preferences by omitting new fields', async context => {
+  const { filePath } = await fixture(context);
+  const store = new SettingsStore({ filePath });
+  const preferences = { autoDownloadEnabled: false, autoDownloadFolder: 'references/reviewed', allowSkipBlockedPage: true, browserTarget: 'edge-existing' };
+  await store.save({ ...DEFAULT_SETTINGS, ...preferences });
+  const reopened = new SettingsStore({ filePath });
+  const oldClient = { language: 'en-US', enabled: false, loginUrlScheme: login };
+  const first = await reopened.save(oldClient, { revision: 1 });
+  for (const [key, value] of Object.entries(preferences)) assert.equal(first.settings[key], value);
+  assert.equal(first.settings.language, 'en-US');
+  assert.equal(first.settings.loginUrlScheme, login);
+  const second = await reopened.save({ ...first.settings, autoDownloadEnabled: true, autoDownloadFolder: 'download_reference', allowSkipBlockedPage: false }, { revision: 2 });
+  assert.equal(second.settings.autoDownloadEnabled, true);
+  assert.equal(second.settings.allowSkipBlockedPage, false);
+  assert.equal(second.settings.autoDownloadFolder, 'download_reference');
+  await assert.rejects(reopened.save(oldClient, { revision: 1 }), { code: 'SETTINGS_REVISION_CONFLICT', statusCode: 409 });
+  assert.equal(reopened.revision, 3);
+});
+
+test('queued legacy saves merge missing preferences at write time and snapshot supplied values', async context => {
+  const { filePath } = await fixture(context);
+  const store = new SettingsStore({ filePath });
+  const next = { autoDownloadEnabled: false, autoDownloadFolder: 'papers/new', allowSkipBlockedPage: true };
+  const first = store.save(next);
+  const oldClient = { language: 'zh-TW' };
+  const second = store.save(oldClient);
+  next.autoDownloadFolder = 'changed/after-call';
+  oldClient.autoDownloadEnabled = true;
+  await first;
+  const saved = await second;
+  assert.equal(saved.settings.autoDownloadFolder, 'papers/new');
+  assert.equal(saved.settings.autoDownloadEnabled, false);
+  assert.equal(saved.settings.allowSkipBlockedPage, true);
+  assert.equal(saved.settings.language, 'zh-TW');
+  assert.equal(saved.revision, 2);
+});
+
+test('settings route preserves old-client preferences and rejects unsafe folders without side effects', async context => {
+  const { filePath } = await fixture(context);
+  const store = new SettingsStore({ filePath });
+  await store.save({ ...DEFAULT_SETTINGS, autoDownloadEnabled: false, autoDownloadFolder: 'papers/saved', allowSkipBlockedPage: true });
+  let reconfigured = 0;
+  const monitor = { status: () => ({ mode: 'tools-only' }), configure: () => reconfigured++, tick: async () => {} };
+  const handlers = createHandlers({ store, monitor, ready: Promise.resolve() });
+  const request = body => new Request('https://example.org/api/settings', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+  const result = await handlers.settings(request({ revision: 1, settings: { language: 'en-US' } }));
+  assert.equal(result.status, 200);
+  const payload = await result.json();
+  assert.equal(payload.settings.autoDownloadEnabled, false);
+  assert.equal(payload.settings.autoDownloadFolder, 'papers/saved');
+  assert.equal(payload.settings.allowSkipBlockedPage, true);
+  assert.equal(reconfigured, 1);
+  const before = await readFile(filePath, 'utf8');
+  const invalid = await handlers.settings(request({ revision: 2, settings: { autoDownloadFolder: '../escape' } }));
+  assert.equal(invalid.status, 400);
+  assert.equal(store.revision, 2);
+  assert.equal(reconfigured, 1);
+  assert.equal(await readFile(filePath, 'utf8'), before);
 });
 
 test('new settings reject invalid language, naming fields and nonlocal paths', () => {

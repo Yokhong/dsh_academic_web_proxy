@@ -1,111 +1,61 @@
-# DSH Academic Web Proxy
+# DSH Academic Web Proxy 0.3.0
 
-[简体中文](README.md) · [Usage guide / GUIDE](docs/GUIDE.md) · [Upgrading](docs/UPGRADING.md) · [Privacy](docs/PRIVACY.md)
+[简体中文](README.md) · [Usage](docs/GUIDE.md) · [Upgrade](docs/UPGRADING.md) · [Compatibility](docs/COMPATIBILITY.md) · [Validation](docs/VALIDATION.md)
 
-Independent academic proxy settings for DeepSeek Harness. Open institutional proxy pages in the current task's existing shared browser and hand login or human verification back to the user in the original tab. Version 0.2.1 fixes compatibility with legacy `browser_*` and modern `dsh_browser_*` tool names while retaining the optional PDF renaming and three-language settings introduced in 0.2.
+Open academic pages through institution-provided proxy rules and, when authorization, page identity and file evidence all permit it, collect a paper's PDF into the current task workspace.
 
-**Safety change in 0.2.1: the production DesktopBridge cannot prove current-task ownership, so background page scanning, automatic proxy redirects, and forced tab presentation are disabled; when enabled and configured, operation is `tools-only`.** Manual browser navigation does not automatically apply proxy rules. Explicitly use `academic_proxy_open`, then `academic_proxy_check` after navigation. This is a safe degradation, not feature parity with the earlier automatic monitor.
+**This first-party implementation does not require `dsh-builtin-browser`, another DSH browser plugin, or a patch to one.** It includes manual DSH views, an Edge/Chrome extension and standalone Electron application source. It does not install, launch or take over a personal browser automatically. This document is not proof of publication, installation or live-browser acceptance.
 
-**Renaming is off by default, and the download folder starts empty.** It only considers new PDFs in an explicitly selected local folder: the monitor must observe a new `X.pdf.crdownload` or `X.pdf.part`, see that temporary file disappear, then find `X.pdf` stable for at least two seconds and pass PDF validation and article metadata matching. This is a filesystem polling heuristic, not a native browser download-completion event. It does not guarantee that every paper can be renamed.
+## Choose a surface
 
-Original names are kept for existing files, fast downloads with no observed temporary file, Save As operations whose temporary and final names do not correspond, missing or ambiguous metadata, encrypted or damaged PDFs, files over 64 MiB, subfolders, symbolic links, existing hard links, and filesystems that do not support the required safe hard-link operation. After a rename, the browser's download history can still point to the old name; check the download folder for the result.
+| Settings selection | Intended use | Boundary |
+| --- | --- | --- |
+| DSH embedded panel (default) | Manual browsing inside plugin Settings | Sandboxed iframe; no cross-origin DOM, automated clicks or collection; sites may refuse framing |
+| Official DSH right sidebar | Manual browsing in the original conversation's official Browser | Requires the official host slot; the Desktop sidebar prohibits downloads and Web pages may refuse framing |
+| Edge / Chrome · current profile | One intended paper tab with existing login state | The human loads the bundled extension and grants its toolbar action access to that tab, not other tabs or profile files |
+| Independent Electron window | An isolated, temporary academic browser | The human supplies a supported official Electron runtime and launches it separately; no inherited personal login; closing ends the connection |
 
-## Install or upgrade
+Only the three paired targets (Edge, Chrome and Electron) have bounded academic operations. Both DSH views are manual. A missing capability, cross-origin grant or save facility leaves a manual step; the plugin never substitutes a browser/profile or changes the system default browser.
 
-Requires Node.js `>=22.19` and DSH `>=0.2.0-rc.2 <0.3.0 || 0.2.1-rc.2`; the optional `dsh-builtin-browser` peer is `0.3.x || 0.4.15`. The adapter supports legacy `browser_*` and modern `dsh_browser_*` registry names. Interface-structure review of representative versions `0.3.1` and `0.4.15` is not real-provider verification or proof that every `0.3.x` release has been tested. The production DesktopBridge exposes `taskScoped: false`, so it does not prove task ownership and no browser-window probing is used to enable automatic monitoring.
+## First use
 
-npm semver excludes the later-patch prerelease `0.2.1-rc.2` from the original range. The explicit exception adds only that version while preserving the old minimum; it does not include an unverified `0.2.1-rc.3`. The maintainer has reported isolated offline runs with real SDK `0.2.0-rc.2` and `0.2.1-rc.2`, with browser responses still stubbed. Final frozen counts and artifact evidence belong in [Validation](docs/VALIDATION.md), not a claim of real-browser-provider verification.
+1. Install a reviewed copy of this package through DSH plugin management and open Academic Web Proxy settings. Enter the templates supplied by your institution. Default hostnames are an exact-match list, not an institutional configuration. Keep real templates, credentials and pairing codes out of chat.
+2. Select **Browser surface** and wait for the settings to be saved. Default `dsh` is manual. To keep an existing Edge/Chrome profile, load the bundled extension as described in [Usage](docs/GUIDE.md). Electron is also launched by the human; neither requires a third-party DSH browser plugin.
+3. Ask `academic_proxy_open` in the current conversation to open the paper URL or DOI. Its initial request ID is **not navigation success**. Paste it into **Request ID from this task** in Settings.
+4. **DSH panel:** click **Open on selected surface**. **Sidebar:** return to the original conversation, select Academic Web Proxy in its right-sidebar guide, enter the ID and open the official Browser. Stop if framing is refused or the official slot is absent.
+5. **Edge/Chrome/Electron:** click **Generate temporary pairing code** in Settings and review the approved target address shown there. Personally open that address and authorize the page in the correct surface, then enter the code in its bundled controller. Never send the private AP1 code to chat. Pairing does not replay the earlier request; explicitly request an open again after pairing, and renew a page grant manually if required.
+6. For file collection, confirm the current task can write to its workspace. The destination defaults to `download_reference`, relative to that workspace. An optional browser staging source is an existing absolute directory. Leaving it empty observes only the destination; the plugin never guesses Downloads/Desktop or changes global browser download settings.
 
-Build from a source tree containing v0.2.1:
+**Automatic collection is enabled by preference, not guaranteed by default.** On an authorized surface, `academic_proxy_open`, or `academic_proxy_download` without a selector or inspect-only flag, attempts a single action only after confirming the article, same-page state, unique primary-PDF control and write permission. Pass `autoDownload: false` to browse only for one open; `true` never overrides the global off switch. New tabs, cross-origin actions, popups, forms, supplements, ambiguous controls and native PDF viewers may require human action.
 
-```sh
-git clone https://github.com/Yokhong/dsh_academic_web_proxy.git
-cd dsh_academic_web_proxy
-npm ci --ignore-scripts
-npm run check
-npm test
-mkdir dist
-npm pack --pack-destination dist
-dsh plugin --profile your-profile add ./dist/dsh-academic-web-proxy-0.2.1.tgz
-```
+## Human verification and file results
 
-Replace `your-profile` with the intended DSH profile name. Check the version in `package.json` first. Publishing GitHub source, an npm package, and a GitHub Release are separate steps; a local build does not establish publication. Use `dsh plugin --profile your-profile add dsh-academic-web-proxy@0.2.1` only if npm actually provides that version. This fix needs a new `v0.2.1` tag and npm `0.2.1`; do not move the published `v0.2.0` tag or treat it as containing this fix. An existing market entry normally needs no duplicate submission. The runtime package excludes development test scripts; rebuild from the source tree.
+- When a paired surface detects login or CAPTCHA, it stops in the original tab and asks the human. It does not enter credentials, solve, retry or bypass verification. Only an explicit human response and a ready check of the same connection/tab can clear the hold.
+- If the initial human response already cleared the hold, do not request it again. Use `academic_proxy_check({ resume: true })` only while still held. Skip, cancellation, timeout and an unavailable human are not success. Clearing a hold does not replay navigation or a click.
+- `allowSkipBlockedPage` is off by default. Enabling it only permits an explicit human choice to abandon the operation; it does not recommend abandonment or treat a native Skip button as consent.
+- `clicked: true`, pairing success, a PDF viewer or a Save As dialog is not a saved file. Only a `saved: true` file receipt confirms a new, stable, parseable, identity-matched workspace PDF, with a relative path, byte size and SHA-256.
+- Workspace collection retains the source and never overwrites a target. Save dialogs or observation timeouts require human handling. Optional legacy in-place renaming is separate from workspace collection. Names use only selected fields; missing values are not invented, and a safe original filename is retained when no selected field is usable.
 
-Before upgrading from 0.1 or 0.2, back up the current profile's plugin settings as described in [Upgrading](docs/UPGRADING.md). The version-1 settings envelope and existing proxy values remain compatible: missing 0.1 language/naming fields receive defaults, while saved 0.2 preferences are retained. Do not directly downgrade without a backup. Language or naming preference changes preserve proxy pending-human-action and loop-guard state. An invalid settings POST without `settings` is rejected rather than resetting configuration.
-
-## First setup
-
-Open **Academic Web Proxy** in DSH Settings:
-
-1. Choose Simplified Chinese `zh-CN` (default), Traditional Chinese `zh-TW`, or US English `en-US`. This controls only the plugin's settings interface, independently of the DSH language; the change appears immediately and saves automatically.
-2. Enter the institution's documented `Login URL Scheme` or `Proxied URL Scheme`. Both start empty. When both are empty, proxy routing is inactive.
-3. Choose whether to use the default group and add custom hostnames as needed. The 47 default hostnames and custom list are stored independently; turning off the default group does not erase custom entries.
-4. To rename PDFs, first configure the browser to save into a local folder you explicitly choose. Enter that folder's **absolute path** in the plugin and turn on PDF renaming. This setting only observes the folder; it does not change the browser's download location. Network shares, device paths, and recursive subfolder scanning are not supported.
-5. Wait for a successful settings save and, if renaming is enabled, `renaming.ready: true`. Use `academic_proxy_open` for the article page, then `academic_proxy_check`, before the download tool. Changes save about 600 ms after the last edit; follow the UI message if a save fails.
-
-Do not commit institutional templates, download folders, login information, or other personal configuration to the repository. Settings-page `scope: profile` describes profile registry registration, not current-task availability; check `academic_proxy_status` in the intended task.
-
-## Proxy rules and human handoff
-
-Hostnames match exactly: `example.org` does not implicitly include `www.example.org`. Custom entries contain only a hostname, without a scheme, port, path, or wildcard. Changing templates preserves the default group and custom list.
-
-Template substitutions are `%u` for the encoded complete original URL, `%h` for the hostname (dots become hyphens for HTTPS hosts), and `%p` for the path, query, and fragment. These are fictional format examples, not working institutional settings:
-
-```text
-Login URL Scheme: https://login.example.edu/login?qurl=%u
-Proxied URL Scheme: https://%h.proxy.example.edu/%p
-```
-
-The login template takes priority when configured. Rules check already-proxied pages and redirect loops, do not downgrade HTTPS, and do not proxy nonstandard ports or page subrequests. Version 0.2.1 does not monitor manual navigation in the background and is not a network interceptor; explicit proxy tool calls apply the configured routing.
-
-On login or CAPTCHA, stop automated interaction and leave the **same original tab** for the human. Complete the step there, then call `academic_proxy_check`. The plugin does not enter credentials, solve or retry CAPTCHA, or touch the blocked page again to attempt forced presentation. The production bridge does not guarantee automatic foreground presentation; the user may need to select the current task's window and original tab manually.
-
-## PDF filenames
-
-Select from five fields in this fixed order. Components are joined with underscores and followed by `.pdf`:
-
-| Order | Field | Value | Selected by default |
-| --- | --- | --- | --- |
-| 1 | `title` | Article title | Yes |
-| 2 | `author` | First author | No |
-| 3 | `year` | Explicit publication year | Yes |
-| 4 | `venue` | Journal or conference | No |
-| 5 | `platform` | Recognized platform, such as ASCE, Elsevier, Springer, or MDPI | Yes |
-
-The default is `title_year_platform.pdf`. Fictional example metadata could produce `A study of porous materials_2025_ASCE.pdf`. The settings preview uses example metadata; it does not indicate that a current download has matched or been renamed.
-
-Missing selected fields are omitted. Selecting no fields, or having no values for any selected field, keeps the original filename. Invalid filename characters are replaced and long names are shortened. Collisions receive ` (1)`, ` (2)`, and later suffixes without overwriting an existing file. Files stay in the same folder: the implementation creates an exclusive hard link, verifies it, then removes the original name. If the filesystem does not support that operation, the original file is kept.
-
-Article metadata comes from the open page's citation, Dublin Core, PRISM, and ScholarlyArticle JSON-LD fields. A page title can be used as a title fallback; missing publication years are not inferred from PDF creation or modification dates. Version 0.2.1 does not capture pages in the background through the production DesktopBridge. The download tool checks the current task's page and attempts metadata capture before clicking a real download control.
-
-Article metadata must have been captured before the temporary download was first observed. The final file must be an unencrypted, parseable PDF no larger than 64 MiB, with a valid terminal EOF. Its PDF Info DOI or an exactly matching normalized title of at least 12 characters must identify one previously recorded article. Title comparison retains letters and numbers and excludes generic titles such as Introduction or Bibliography. When both records have a DOI, those DOIs must agree; a nonempty contradictory PDF title also rejects the match. Compatible records of the same article can fill missing fields, while conflicting records remain ambiguous. Missing or ambiguous identity keeps the original name; the plugin does not infer identity from filenames, click order, or PDF dates.
-
-The folder is polled about every 500 ms, with filesystem notifications prompting earlier checks. These timings are not proof of completion. The initial scan excludes all existing files and the targets of already-present temporary downloads. The in-memory cache holds at most 100 article records, expiring after 30 minutes without refresh; up to 100 pending downloads expire after 30 minutes. Changing renaming settings or restarting establishes a new filesystem baseline without backfilling old files; this is separate from proxy pending-human-action and loop-guard state. Version 0.2.1 leaves this conservative renaming algorithm unchanged. See [GUIDE](docs/GUIDE.md) and [Compatibility](docs/COMPATIBILITY.md) for the full boundaries.
-
-## Proxy tools and status
+## Four tools
 
 | Tool | Purpose |
 | --- | --- |
-| `academic_proxy_status` | Read tool compatibility, automatic monitoring, human-action, and renaming state without exposing template values or the absolute download folder. |
-| `academic_proxy_open` | Open an academic URL through current rules in the current task's existing shared browser. |
-| `academic_proxy_check` | Check whether the current page requires login or human verification. |
-| `academic_proxy_download` | Inspect and click real visible PDF/download controls; `inspectOnly: true` lists candidates only. |
+| `academic_proxy_status` | This task's selected surface, connection, human hold and collection preference; no pairing secrets |
+| `academic_proxy_open` | Open an approved academic target or create a manual/pairing request, not a general browser |
+| `academic_proxy_check` | Check the authorized article tab; `resume: true` requests a human response only while held |
+| `academic_proxy_download` | List candidates or use the uniquely confirmed real primary-PDF control; a selector never permits arbitrary links |
 
-The tools call the selected browser-tool family through host `ctx.tools.get` and `execute`, preserving approval, token, agent, and signal context. Modern `dsh_browser_*` registration takes priority. Missing modern members, denial, or cancellation never trigger fallback to legacy names, and a single operation does not switch families. Modern tools registered in an ancestor but hidden by a child-scope restriction do not permit legacy fallback either; public `scopeChainOf` only reads registration evidence, without bypassing the current scope for execution. Policy granularity still belongs to the browser provider: restrict is plugin-wide in `0.3.1` and task-scoped in `0.4.15`. The plugin does not upgrade the older browser's isolation implementation.
+Valid 0.1/0.2 settings and all four tool names remain supported. Old third-party browser connections are not inherited. Node requires at least `22.19`; see [Compatibility](docs/COMPATIBILITY.md) for host declarations. Settings support Simplified Chinese, Traditional Chinese and US English.
 
-Equally ranked candidates require an explicit choice using a returned `selector`. Controls inside cross-origin frames or PDF viewers require further inspection in the original browser. Login and challenge checks always run again immediately before the final click, even when metadata was already captured; a blocked page stops the operation without extra page access. Only an explicit browser result `clicked: true` is reported as a successful click. The tool does not guess or directly fetch PDF URLs. A successful click or `metadataCaptured` does not mean the file was saved or renamed. Check the browser's download UI, actual file, and rename result; do not repeatedly trigger downloads to obtain a rename status.
+## Check the complete source
 
-| State | Interpretation |
-| --- | --- |
-| `toolCompatibility` | `registered`, `partial`, or `unavailable` describes registration completeness, with `prefix`, `scope`, and `providerVerified: false`. Registration is not real-provider verification. |
-| `scope` | Settings report `profile`; `academic_proxy_status` reports `task`. Profile registration does not guarantee task availability. |
-| `automaticMonitoring` | Independent of tool registration. The production DesktopBridge cannot provide trusted current-task monitoring; enabled and configured operation is `tools-only`. |
-| `renaming.enabled` / `renaming.ready` / `renaming.mode` | Respectively the preference, current processing readiness, and watcher mode. A restricted watcher can have mode `ready` while ready remains `false`; the UI shows it as paused. Do not rely on the switch or mode alone. |
+```sh
+npm ci --ignore-scripts
+npm run check
+npm test
+npm pack --pack-destination .
+```
 
-## Data and validation
+These commands validate the complete source locally; they do not install it into a running DSH host. Offline tests are not extension, Electron, institutional-login or real-download acceptance. Use this implementation's [validation record](docs/VALIDATION.md), not totals from an earlier package.
 
-Proxy templates, the chosen local folder, language, and filename preferences live in the current profile's runtime `plugins/dsh-academic-web-proxy/settings.json`, not in the source repository. The plugin does not collect credentials, export cookies, send telemetry, or upload PDFs or metadata to cloud services. Recent renaming results keep at most ten basenames in memory without absolute paths. See [Privacy](docs/PRIVACY.md).
-
-[Validation](docs/VALIDATION.md) separates offline implementation regression, real SDK plus browser stubs, and the unverified real browser provider. The live baseline only reproduced an unknown `browser_execute` on `example.com` in the old version; it does not establish a live 0.2.1 fix. The final local matrix passed 264/264 tests in each of four rows; artifact evidence accompanies the release handoff rather than reusing 0.2.0 counts. No live installation, real account, paper, or download acceptance, and no remote publication, was performed in this work. [Releasing](docs/RELEASING.md) covers the new `v0.2.1` / npm version and the existing market entry.
-
-Licensed under MIT; see [LICENSE](LICENSE) and [NOTICE](NOTICE). Proxy templates and bibliographic filename behavior were informed by Zotero's public documentation. This is an independent implementation and does not require Zotero. References are linked in [GUIDE](docs/GUIDE.md#public-sources).
+[Privacy and authorization](docs/PRIVACY.md) · [Releasing](docs/RELEASING.md) · [Changelog](CHANGELOG.md) · [Issues](https://github.com/Yokhong/dsh_academic_web_proxy/issues)

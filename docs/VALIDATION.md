@@ -1,78 +1,55 @@
-# Validation report — 0.2.1
+# Validation scope / 验证范围
 
-[GUIDE](GUIDE.md) · [Compatibility and acceptance](COMPATIBILITY.md) · [Release procedure](RELEASING.md)
+[中文](../README.md) · [English](../README.en.md) · [Compatibility](COMPATIBILITY.md) · [Releasing](RELEASING.md)
 
-The local implementation runs below completed on Windows. They are not a live DSH installation, real browser-provider acceptance, hosted CI result, or publication. Final archive hashes and package-based smoke results are recorded in the separate release handoff: embedding the hash of an archive inside that same archive would be circular.
+This document applies only to the first-party source containing the bundled MV3 extension, standalone Electron application and task-bound broker. Earlier 0.3.0 dependency-based builds and 0.1/0.2 releases are not evidence for this implementation. No old test totals, archive hashes or live-browser outcomes are inherited.
 
-## Evidence levels
+本文区分源码核对、离线测试、宿主界面与真实网站/文件验收。声明支持范围、成功配对、工具返回以及文件回执也属于不同层级，不能互相替代。
 
-| Evidence | What was exercised | Boundary |
+## Evidence levels / 证据层级
+
+| Evidence / 证据 | Can establish / 可证明 | Does not establish / 不能证明 |
 | --- | --- | --- |
-| Old-version live baseline | A benign `example.com` page reproduced unknown `browser_execute` in the old plugin while the modern browser tool worked. | Diagnoses the name mismatch, not a live verification of the 0.2.1 fix. |
-| Implementation regression | Actual 0.2.1 code with synthetic registry, browser, bridge, DOM, settings, and PDF fixtures. | No real accounts, papers, download UI, or operating-system foreground proof. |
-| Real SDK dependency trees | Published tools/system-prompt/scope SDK `0.2.0-rc.2` and `0.2.1-rc.2`; Cordis `4.0.4` and `4.0.5` respectively. | Browser/provider behavior remains simulated. |
-| Published browser tool-layer contracts | Byte-identical published `0.3.1` and `0.4.15` tool modules, actual SDK definitions, and a strict synthetic registry/provider. | Not Electron or another live provider, not a full DSH host, and not every declared `0.3.x` release. Detailed contract results accompany the release. |
-| Independent code review | Scoped source review and small in-memory probes; inherited-scope family selection and legacy restriction lifetime issues were corrected. | Not a security certification or exhaustive audit. |
-| Post-fix live provider / remote services | Not exercised. | No live 0.2.1 install, institutional login, CAPTCHA, paper download, settings-window rendering, hosted CI, npm publication, GitHub release, or market change is claimed. |
+| Source and documentation review | Declared defaults, protocol, guards, labels and documented flow / 声明与代码衔接 | Rendered UI, actual browser or site behavior / 真实界面与站点行为 |
+| Unit or synthetic fixtures | Behavior for specified inputs and simulated page/host results / 指定输入行为 | Actual DSH policy, extension permission prompts or live DOM / 真实宿主与授权 |
+| Real local HTTP with a fake page | Broker parsing, request/result association, cancellation and bounded transport / 本机协议 | Real extension/Electron page execution, SSO or downloading / 浏览器执行与下载 |
+| Host-visible interaction | Only the exact observed DSH surface, human action and result / 实际观察到的路径 | All host versions, other profiles or unavailable surfaces / 其他环境 |
+| Stable matched workspace PDF | File identity and byte evidence for that observed new file / 对应文件证据 | A native download event or every step's automatic success / 原生事件或全链自动化 |
 
-## Completed source matrix
+## Documentation review performed / 本轮文档核对
 
-Each row ran the complete suite with `node --test --experimental-test-isolation=none test/*.test.js` and the manifest/bundle/syntax check. The check inspected 17 JavaScript modules.
+The documentation was reconciled against the native manifest, first-party tools, broker, Settings routes/UI, MV3 manifest/controller, Electron controller and workspace receipt logic. The review separates:
 
-| OS / architecture | Node | tools/system-prompt/scope SDK | Cordis | Tests | Passed | Failed / cancelled / skipped / todo |
-| --- | --- | --- | --- | --- | --- | --- |
-| Windows / x64 | 22.19.0 | 0.2.0-rc.2 | 4.0.4 | 264 | 264 | 0 / 0 / 0 / 0 |
-| Windows / x64 | 22.23.4 | 0.2.0-rc.2 | 4.0.4 | 264 | 264 | 0 / 0 / 0 / 0 |
-| Windows / x64 | 24.19.0 | 0.2.0-rc.2 | 4.0.4 | 264 | 264 | 0 / 0 / 0 / 0 |
-| Windows / x64 | 24.19.0 | 0.2.1-rc.2 | 4.0.5 | 264 | 264 | 0 / 0 / 0 / 0 |
+- the two manual DSH views from the three paired targets;
+- public request IDs from private UI-only pairing codes and approved target addresses;
+- current-tab authorization from all-tabs/all-sites access;
+- an initial human question from a still-pending `resume: true` request;
+- optional staging sources from workspace destinations and global browser settings;
+- a permitted click from a verified saved-file receipt.
 
-npm was `11.17.0`; `pdf-lib` was `1.17.1`. Official portable Node 22 binaries were checked against their published SHA-256 lists. Installation scripts were disabled during isolated dependency setup, and empty private npm configurations avoided personal credentials. The old SDK lock remains the reproducible source baseline; current-SDK runs used a separate dependency overlay.
+这是静态核对。没有通过替代浏览器、模拟截图或安装修复伪装为 UX 验收；当前文档工作没有可控制的 DSH 侧栏证据，也没有实际启动扩展或 Electron。
 
-A rerun of the validation harness initially mixed the old source lockfile into its current-SDK install root and correctly failed with `ERESOLVE`. The harness was fixed to separate dependency and source directories; the clean final run above passed without `--force` or `--legacy-peer-deps`. Earlier exploratory runs are not substituted for these final counts.
+## Live acceptance still requires / 仍需真实验收的路径
 
-Node minimum remains `>=22.19`. DSH and all three SDK peers declare `>=0.2.0-rc.2 <0.3.0 || 0.2.1-rc.2`: npm semver excludes the later-patch prerelease from the original range, so only this exercised prerelease is explicitly added. No claim is made for `0.2.1-rc.3`. Optional browser peer is `0.3.x || 0.4.15`; the whole `0.3.x` range has not been tested. Linux/macOS and other unrun matrix cells remain unverified; the repository CI configuration is not a hosted CI pass.
+1. **DSH discoverability and feedback:** open the plugin Settings and original conversation's sidebar guide; verify saved-state gating, labels, expired requests, official-slot absence and iframe refusal without browser substitution.
+2. **Existing profile:** load the bundled extension in the intended supported Edge/Chrome profile; verify a real toolbar grant, tab/hostname confirmation, unchecked consent, pairing, cross-origin reauthorization, wrong-tab rejection and disconnect.
+3. **Standalone application:** launch the reviewed entry with a supported official Electron runtime; verify isolated windows, human navigation, popup/permission refusal, same-page one-time Save As and close cleanup.
+4. **Human verification:** on a properly authorized test page, verify stop, original-tab handoff, real response, same-tab readiness, cancellation and optional explicit abandonment. Never solve or retry CAPTCHA for a test.
+5. **PDF evidence:** use an authorized fixture or permitted paper, confirm an eligible real primary control, handle any save dialog personally, then verify the actual new file and receipt. Do not repeat a download merely to produce a passing result.
+6. **Accessibility and presentation:** inspect actual layouts, focus order, keyboard controls, status announcements, zoom and three-language copy. Source labels alone are not an accessibility pass.
 
-## Historical settings compatibility
+没有可控制的载体或缺少人工授权时，记录具体阻塞并保留该项未验；不转用另一个浏览器/profile 来消除阻塞，不修改宿主全局设置或跳过安全边界。
 
-The restored 0.1.0 and 0.2.0 `SettingsStore` implementations generated synthetic files in a new isolated folder. The 0.2.1 store loaded each without rewriting it, preserved proxy values and revision numbers, supplied the missing 0.1 preferences, and retained all saved 0.2 language/naming preferences. These checks passed. No historical source or real profile configuration was modified. Unit regressions additionally check the subsequent revision increment and persistence.
+## Final frozen-source results / 冻结源码后的结果
 
-## Safety contracts covered
+On 2026-12-04 the same first-party runtime and test sources were checked in three isolated Windows x64 dependency trees. Each used `node scripts/check.mjs` and `node --test --experimental-test-isolation=none "test/*.test.js"`. The manifest and 26 runtime scripts passed the static check in each tree.
 
-- Legacy-only, modern-only, mixed, partial-modern, unavailable, denied, and cancelled registration; modern-family preference; no legacy retry or family switch within an operation.
-- Modern tools inherited from an ancestor but hidden in a child scope are still recognized as modern registration. Public `scopeChainOf` is read-only evidence; execution never moves to the ancestor to bypass the task's restrictions.
-- Nested calls preserve root, parent token, agent, signal, and host dispatch. Legacy `browser_restrict` bookkeeping remains plugin-wide; modern `dsh_browser_restrict` bookkeeping remains task-scoped. The plugin does not strengthen an older provider's isolation.
-- Production `taskScoped: false` fails closed to `tools-only`, without unscoped bridge discovery, page evaluation, navigation, background metadata capture, or forced presentation. Synthetic task-scoped bridge tests do not change that production limitation.
-- Separate tool registration, automatic-monitoring, and renaming states; profile registration is not a task permission guarantee, and `providerVerified` stays false.
-- Login/challenge checks immediately before the final download click, including after metadata capture; no further blocked-page interaction after detection; only explicit `clicked: true` is accepted. Click success never establishes a saved file.
-- Exact proxy hostnames and templates, settings validation/revisions/atomic storage, three languages, and 0.1/0.2 settings preservation. Language/naming edits preserve proxy pending and loop-guard state. Missing-`settings` POSTs cannot reset configuration.
-- Existing conservative PDF matching, temporary-file observation, two-second stability, 64 MiB bound, baseline exclusion, identity checks, ambiguity handling, cancellation, collisions, rollback, byte preservation, and guarded same-folder naming.
+| Node | DSH tools SDK | Passed / total | Failed / cancelled / skipped / todo |
+| --- | --- | --- | --- |
+| 22.19.0 | 0.2.0-rc.2 | 343 / 343 | 0 / 0 / 0 / 0 |
+| 24.19.0 | 0.2.1-rc.2 | 343 / 343 | 0 / 0 / 0 / 0 |
+| 24.19.0 | 0.2.2-rc.5 | 343 / 343 | 0 / 0 / 0 / 0 |
 
-## Release artifact evidence
+These are three runs of the same suite, not 1,029 different scenarios. Tests exercise the first-party loopback protocol, fixed page actions, official sidebar contract through a mock host, witnessed navigation, human-gate behavior, and workspace PDF receipts. The file test parses a generated PDF, compares source and destination hashes, and verifies that the source is preserved. Browser pages and human replies are simulated; a real HTTP connection or file does not turn them into a live browser or human acceptance test.
 
-The release handoff provides these separate files:
-
-- `source-inventory.json`: the reviewed public source file list and per-file SHA-256 values, with the upstream baseline and changes described separately in `source-changes.json`.
-- `artifact-inspection.json`: actual npm and source-ZIP member counts, sizes, hashes, and byte comparisons against the clean source.
-- `release-validation.json`: source matrix, settings compatibility, browser tool-layer contracts, isolated installed-package smoke results, and explicit unperformed-live-testing boundaries.
-- `privacy-audit.json`: publication-file scan, reviewed synthetic credential-URL fixtures, exclusions, and relative documentation links.
-- `SHA256SUMS.txt`: final distributed-file checksums, including the archive and reports. The checksum list does not contain its own hash.
-
-These reports and private validation scripts are not runtime package contents. The runtime archive contains source, client, manifest, bundle, documentation, license, and notice; it excludes tests, check scripts, the source lockfile, caches, dependency trees, personal settings, and private validation material. Package-based validation uses the produced archive, not an earlier tree. Any claim about the final archive's bytes belongs to its actual handoff reports rather than an embedded self-hash.
-
-## Reproduce from complete source
-
-```sh
-npm ci --ignore-scripts
-npm run check
-npm test
-mkdir dist
-npm pack --pack-destination dist
-```
-
-Reuse `dist` if present. `prepack` runs the checks and suite. Inspect the produced `dsh-academic-web-proxy-0.2.1.tgz`. Rebuild from complete source, not extracted runtime files whose omitted test scripts are needed by `prepack`. Preserve the already published `v0.2.0` tag; later authorized publication requires a new version and tag.
-
-## Manual acceptance boundary
-
-[Compatibility](COMPATIBILITY.md#deployment-acceptance) gives a future, separately authorized acceptance checklist. Real settings rendering, the intended browser provider, task isolation, institutional login/CAPTCHA, actual control-driven saving, and OS/filesystem behavior remain distinct checks. None passed merely because an offline fixture passed.
-
-The folder watcher is still a filesystem heuristic: observed temporary disappearance, a stable valid PDF, and uniquely matching prior metadata establish eligibility, not a native browser completion event or the creating task's identity. A click, cached metadata, stable size alone, enabled preference, or mode `ready` does not establish saving or renaming. Browser download-history paths are not updated after renaming. Unsupported or untested combinations remain unverified.
+三组测试均针对本次第一方实现，不含真实个人浏览器、机构会话或验证码。源码 ZIP 与 npm 包的逐文件比对、最终归档摘要以及隔离安装结果由随交付物单独提供的 `VALIDATION.json` 和 `SHA256SUMS.txt` 记录，以免产生自引用校验值。未在真实 DSH 配置中安装，未执行托管 CI 或远程发布。

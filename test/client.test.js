@@ -3,11 +3,12 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import vm from 'node:vm';
 import { DEFAULT_HOSTNAMES } from '../src/default-hostnames.js';
+import { normalizeAutoDownloadFolder } from '../src/settings.js';
 
 const source = await readFile(new URL('../client.js', import.meta.url), 'utf8');
 const plain = value => JSON.parse(JSON.stringify(value));
 const legacyDefaults = () => ({ enabled: true, useDefaultHostnames: true, customHostnames: [], loginUrlScheme: '', proxiedUrlScheme: '' });
-const defaults = () => ({ ...legacyDefaults(), language: 'zh-CN', renameEnabled: false, namingFields: ['title', 'year', 'platform'], downloadDirectory: '' });
+const defaults = () => ({ ...legacyDefaults(), language: 'zh-CN', renameEnabled: false, namingFields: ['title', 'year', 'platform'], downloadDirectory: '', autoDownloadEnabled: true, autoDownloadFolder: 'download_reference', allowSkipBlockedPage: false, browserTarget: 'dsh' });
 const envelope = (settings = defaults(), revision = 0, status = { mode: 'unconfigured' }) => ({ settings, revision, status, defaultHostnames: [...DEFAULT_HOSTNAMES] });
 const response = (data, status = 200) => ({ ok: status >= 200 && status < 300, status, json: async () => data });
 const defer = () => { let resolve, reject; const promise = new Promise((yes, no) => { resolve = yes; reject = no; }); return { promise, resolve, reject }; };
@@ -39,10 +40,12 @@ function clock() {
 
 function bundle(fetchImpl = async () => { throw new Error('Unexpected network request'); }) {
   const events = new Map();
+  const hostEvents = new Map();
   const registrations = [];
   const cleanups = [];
   const lifecycle = { localeDisposed: 0, slotDisposed: 0 };
   let exports, loaderId, dictionaries;
+  let hostLanguage = 'zh';
   const react = {
     createElement: (type, props, ...children) => ({ type, props: { ...props, children } }),
     useState: initial => [typeof initial === 'function' ? initial() : initial, () => {}],
@@ -53,23 +56,30 @@ function bundle(fetchImpl = async () => { throw new Error('Unexpected network re
     addEventListener: (type, callback) => events.set(type, callback),
     removeEventListener: (type, callback) => { assert.equal(events.get(type), callback); events.delete(type); },
   };
-  vm.runInNewContext(source, { window, fetch: fetchImpl, AbortController, URL, setTimeout, clearTimeout }, { filename: 'client.js' });
+  vm.runInNewContext(source, { window, fetch: fetchImpl, AbortController, URL, TextEncoder, setTimeout, clearTimeout }, { filename: 'client.js' });
   const ctx = {
     effect(fn) { const cleanup = fn(); if (typeof cleanup === 'function') cleanups.push(cleanup); },
+    on(event, listener) { hostEvents.set(event, listener); return () => hostEvents.delete(event); },
     locale: {
       register(namespace, values) {
         assert.equal(namespace, 'settings.dsh-academic-web-proxy'); dictionaries = values;
         return () => lifecycle.localeDisposed++;
       },
-      bind: () => (key, vars) => dictionaries.zh[key].replace(/\{(\w+)\}/g, (_, name) => String(vars?.[name] ?? '')),
+      bind: () => (key, vars) => dictionaries[hostLanguage][key].replace(/\{(\w+)\}/g, (_, name) => String(vars?.[name] ?? '')),
     },
     slots: {
       inject(name, fn) { assert.equal(name, 'settings.section'); cleanups.push(fn()); },
-      register(options, component) { registrations.push({ options, component }); return () => lifecycle.slotDisposed++; },
+      register(options, component) {
+        assert.equal(typeof options.label, 'string');
+        assert.equal(Object.hasOwn(options.inject(), 't'), false);
+        registrations.push({ options, component });
+        return () => lifecycle.slotDisposed++;
+      },
     },
   };
-  return { exports, loaderId, ctx, events, registrations, lifecycle,
+  return { exports, loaderId, ctx, events, hostEvents, registrations, lifecycle,
     dictionaries: () => dictionaries,
+    setHostLanguage(language) { hostLanguage = language; hostEvents.get('locale/change')?.({ active: language }); },
     dispose() { for (const cleanup of cleanups.reverse()) cleanup(); },
   };
 }
@@ -104,6 +114,74 @@ function render(loaded, controller, language = 'zh') {
   return loaded.registrations[0].component({ controller, t: (key, vars) => dictionary[key].replace(/\{(\w+)\}/g, (_, name) => String(vars?.[name] ?? '')) });
 }
 
+test('the five localized choices stay explicit and no pairing occurs on mount', async () => {
+  for (const language of ['en-US','zh-CN','zh-TW']) {
+    const {controller,loaded,calls} = setup(() => response(envelope({...defaults(),language})));
+    await controller.load(); const tree = nodes(render(loaded,controller));
+    const picker = tree.find(node => node.type === 'select' && node.props.id.endsWith('browserTarget'));
+    assert.deepEqual(Array.from(nodes(picker).filter(node => node.type === 'option'), node => node.props.value), ['dsh','sidebar','electron','edge-existing','chrome-existing']);
+    assert.equal(picker.props.value,'dsh'); assert.deepEqual(saves(calls),[]); controller.dispose();
+  }
+});
+
+test('private code and URL clear on exit, edits, timeout and stale responses', async () => {
+  const requestId = 'b'.repeat(32), code = ['AP1','30101','x'.repeat(43)].join(':'), url='https://journals.example.org/paper';
+  const late=defer(); let delayed=false;
+  const {controller,calls,time}=setup(call => call.options.method==='GET' ? response(envelope({...defaults(),browserTarget:'edge-existing'})) : delayed ? late.promise : response({code,url}));
+  await controller.load(); controller.setRequestId(requestId);
+  assert.equal(await controller.surfaceAction('pairing'),true); assert.equal(controller.getState().pairingCode,code); assert.equal(controller.getState().pairingPage,url);
+  assert.deepEqual(calls.at(-1).body,{requestId,target:'edge-existing',revision:0}); assert.equal(JSON.stringify(controller.getState().settings).includes(code),false);
+  await time.advance(120000); assert.equal(controller.getState().pairingCode,'');
+  delayed=true; const pending=controller.surfaceAction('pairing'); controller.edit('browserTarget','chrome-existing'); late.resolve(response({code,url}));
+  assert.equal(await pending,false); assert.equal(controller.getState().pairingCode,''); assert.equal(controller.getState().pairingPage,'');
+  controller.dispose();
+});
+
+test('a manual DSH request needs a human click; sidebar has no silent fallback', async () => {
+  const requestId='a'.repeat(32), url='https://journals.example.org/paper';
+  const {controller,calls,loaded}=setup(call => call.options.method==='GET' ? response(envelope()) : response({url,target:'dsh'}));
+  await controller.load(); controller.setRequestId(requestId); assert.equal(saves(calls).length,0);
+  assert.equal(await controller.surfaceAction('sidebar-link'),true); const iframe=nodes(render(loaded,controller)).find(node=>node.type==='iframe');
+  assert.equal(iframe.props.src,url); assert.equal(iframe.props.sandbox,'allow-scripts allow-forms'); assert.equal(iframe.props.referrerPolicy,'no-referrer');
+  const off=controller.subscribe(()=>{}); off(); assert.equal(controller.getState().panelUrl,''); controller.dispose();
+  const sidebar=setup(()=>response(envelope({...defaults(),browserTarget:'sidebar'})));
+  await sidebar.controller.load();sidebar.controller.setRequestId(requestId);assert.equal(await sidebar.controller.surfaceAction('sidebar-link'),false);assert.equal(saves(sidebar.calls).length,0);sidebar.controller.dispose();
+});
+
+test('official sidebar opens only if the same session and official implementation remain mounted', async () => {
+  for (const scenario of ['open','other-implementation','session-changed','replaced','unmounted']) {
+    const url = 'https://journals.example.org/paper', requestId = 'a'.repeat(32);
+    const officialId = '@deepseek-ai/dsh-client-ui-sidebar-browser';
+    let session = 'sample-task', browserId = scenario === 'other-implementation' ? 'other-browser' : officialId;
+    const delayed = defer(), opens = [], requests = [], cleanups = [];
+    const loaded = bundle(async (_url, options) => {
+      if (options.method === 'GET') return response(envelope({...defaults(),browserTarget:'sidebar'}));
+      requests.push(JSON.parse(options.body)); return delayed.promise;
+    });
+    loaded.ctx.inject = (services, callback) => {
+      assert.deepEqual(plain(services), ['sidebarRight','sidebarRightTabs']);
+      callback({ effect(setup) { const end=setup(); if (typeof end === 'function') cleanups.push(end); },
+        sidebarRight: {mounted:{getSnapshot:()=>session}, openTab:(name, options)=>opens.push([name,plain(options)])},
+        sidebarRightTabs: {get:()=>({id:browserId}), register:entry=>{assert.equal(entry.kind,'academic-proxy'); return ()=>{};}},
+        slots: {inject:(_name, setup)=>setup(), register:entry=>{assert.equal(entry.name,'sidebar.right.pane.tab');return ()=>{};}} });
+    };
+    loaded.exports.apply(loaded.ctx);
+    const controller = loaded.registrations[0].options.inject().controller;
+    try {
+      await controller.load(); controller.setRequestId(requestId);
+      const operation = controller.surfaceAction('sidebar-link');
+      if (scenario === 'session-changed') session = 'different-task';
+      if (scenario === 'replaced') browserId = 'different-browser';
+      if (scenario === 'unmounted') for (const cleanup of cleanups.reverse()) cleanup();
+      delayed.resolve(response({url,target:'sidebar'}));
+      assert.equal(await operation, scenario === 'open');
+      assert.deepEqual(requests, scenario === 'other-implementation' ? [] : [{requestId,revision:0,target:'sidebar',sessionId:'sample-task'}]);
+      assert.deepEqual(opens, scenario === 'open' ? [['browser',{params:{url}}]] : []);
+      assert.equal(controller.getState().panelUrl, '');
+    } finally { loaded.dispose(); }
+  }
+});
+
 test('registers an independent DSH settings section, three complete locales and disposable effects', () => {
   const loaded = bundle();
   assert.equal(loaded.loaderId, 'dsh-academic-web-proxy');
@@ -114,7 +192,7 @@ test('registers an independent DSH settings section, three complete locales and 
   const { options } = loaded.registrations[0];
   assert.equal(options.id, 'dsh-academic-web-proxy');
   assert.equal(options.name, 'settings.section');
-  assert.equal(options.label(), '学术网页代理');
+  assert.equal(options.label, '学术网页代理');
   assert.equal(options.locale, 'settings.dsh-academic-web-proxy');
   assert.ok(options.inject().controller);
   assert.equal(loaded.dictionaries().en.nav, 'Academic Web Proxy');
@@ -135,12 +213,34 @@ test('registers an independent DSH settings section, three complete locales and 
   loaded.dispose();
   assert.deepEqual(loaded.lifecycle, { localeDisposed: 1, slotDisposed: 1 });
   assert.equal(loaded.events.size, 0);
+  assert.equal(loaded.hostEvents.size, 0);
+});
+
+test('DSH NEXT settings slots receive text labels and retain the controller across host locale changes', () => {
+  const loaded = bundle();
+  loaded.exports.apply(loaded.ctx);
+  const controller = loaded.registrations[0].options.inject().controller;
+  for (const [language, label] of [['en', 'Academic Web Proxy'], ['zh-TW', '學術網頁代理'], ['zh', '学术网页代理']]) {
+    loaded.setHostLanguage(language);
+    const registration = loaded.registrations.at(-1);
+    assert.equal(registration.options.label, label);
+    assert.equal(registration.options.name, 'settings.section');
+    assert.equal(registration.options.locale, 'settings.dsh-academic-web-proxy');
+    assert.equal(registration.options.inject().controller, controller);
+    assert.deepEqual(Object.keys(registration.options.inject()), ['controller']);
+  }
+  assert.equal(loaded.lifecycle.slotDisposed, 3);
+  loaded.dispose();
+  assert.equal(loaded.lifecycle.slotDisposed, 4);
+  assert.equal(loaded.hostEvents.size, 0);
+  loaded.setHostLanguage('en');
+  assert.equal(loaded.registrations.length, 4);
 });
 
 for (const [language, title, filenameLabel, directoryLabel, mode, pendingLogin, pendingChallenge] of [
-  ['zh-CN', '学术网页代理', '文件名字段', '本地下载文件夹（绝对路径）', '桌面浏览器监测已启用', '请在对应原页面完成机构登录。', '请在对应原页面完成人机验证；自动操作已暂停。'],
-  ['zh-TW', '學術網頁代理', '檔名欄位', '本機下載資料夾（絕對路徑）', '桌面瀏覽器監測已啟用', '請在對應原頁面完成機構登入。', '請在對應原頁面完成人機驗證；自動操作已暫停。'],
-  ['en-US', 'Academic Web Proxy', 'Filename fields', 'Local download folder (absolute path)', 'Desktop browser monitoring active', 'Complete institutional login on the corresponding original page.', 'Complete human verification on the corresponding original page. Automatic actions are paused.'],
+  ['zh-CN', '学术网页代理', '文件名字段', '浏览器保存／暂存来源文件夹（绝对路径）', '桌面浏览器监测已启用', '请在对应原页面完成机构登录。', '请在对应原页面完成人机验证；自动操作已暂停。'],
+  ['zh-TW', '學術網頁代理', '檔名欄位', '瀏覽器儲存／暫存來源資料夾（絕對路徑）', '桌面瀏覽器監測已啟用', '請在對應原頁面完成機構登入。', '請在對應原頁面完成人機驗證；自動操作已暫停。'],
+  ['en-US', 'Academic Web Proxy', 'Filename fields', 'Browser save / staging source folder (absolute path)', 'Desktop browser monitoring active', 'Complete institutional login on the corresponding original page.', 'Complete human verification on the corresponding original page. Automatic actions are paused.'],
 ]) test(`renders the whole settings page in persisted ${language}, independently of the DSH locale`, async t => {
   const status = { mode: 'desktop-bridge', message: '不要显示此服务端中文消息', pending: [
     { id: 1, kind: 'login', message: '不要显示服务端登录文本' },
@@ -159,7 +259,7 @@ for (const [language, title, filenameLabel, directoryLabel, mode, pendingLogin, 
   assert.equal(selector.props.value, language);
   assert.deepEqual(plain(nodes(selector).filter(node => node.type === 'option').map(node => node.props.value)), ['zh-CN', 'zh-TW', 'en-US']);
   const dictionary = env.loaded.dictionaries()[language];
-  for (const key of ['languageHint', 'renameHint', 'downloadDirectoryHint', 'namingHint', 'namingMissing', 'namingSafety', 'presentUnconfirmed']) {
+  for (const key of ['languageHint', 'renameHint', 'downloadDirectoryHint', 'namingHint', 'namingMissing', 'namingSafety', 'presentUnconfirmed', 'autoDownloadHint', 'autoDownloadFolderHint', 'downloadHumanHint', 'downloadResumeHint', 'allowSkipBlockedPageHint']) {
     assert.ok(content.includes(dictionary[key]), key);
   }
   for (const input of nodes(tree).filter(node => ['input', 'select'].includes(node.type))) {
@@ -172,6 +272,13 @@ for (const [language, title, filenameLabel, directoryLabel, mode, pendingLogin, 
   assert.equal(naming.length, 5);
   assert.deepEqual(plain(naming.map(node => node.props.checked)), [true, false, true, false, true]);
   assert.equal(nodes(tree).find(node => node.type === 'input' && node.props.id.endsWith('-renameEnabled')).props.checked, false);
+  assert.equal(nodes(tree).find(node => node.type === 'input' && node.props.id.endsWith('-autoDownloadEnabled')).props.checked, true);
+  assert.equal(nodes(tree).find(node => node.type === 'input' && node.props.id.endsWith('-allowSkipBlockedPage')).props.checked, false);
+  assert.equal(nodes(tree).find(node => node.type === 'input' && node.props.id.endsWith('-autoDownloadFolder')).props.value, 'download_reference');
+  const downloadCard = nodes(tree).find(node => node.type === 'section' && node.props['aria-labelledby'].endsWith('-downloads'));
+  assert.equal(nodes(downloadCard).filter(node => node.type === 'input' && node.props.id.endsWith('-downloadDirectory')).length, 1);
+  assert.equal(nodes(tree).filter(node => node.type === 'input' && node.props.id.endsWith('-downloadDirectory')).length, 1);
+  for (const action of ['academic_proxy_open', 'autoDownload:false', 'autoDownload:true', 'academic_proxy_check({resume:true})']) assert.ok(text(downloadCard).includes(action), action);
 });
 
 test('language selection applies before autosave and reloads with opt-in, fields and the explicit folder', async t => {
@@ -243,6 +350,8 @@ test('invalid persisted language, opt-in, folder and naming fields reject the en
     ...[null, 'title', ['unknown'], ['title', 'title'], ['year', 4], ['__proto__']].map(value => ['namingFields', value]),
     ...[null, 'true', 0].map(value => ['renameEnabled', value]),
     ...[null, 3, []].map(value => ['downloadDirectory', value]),
+    ...[null, 'true', 0].flatMap(value => [['autoDownloadEnabled', value], ['allowSkipBlockedPage', value]]),
+    ...[null, 3, [], '', '../escape', 'C:\\papers', '.hidden', 'CON.txt', 'papers:ads'].map(value => ['autoDownloadFolder', value]),
   ];
   for (const [field, value] of invalid) {
     const env = setup(() => response(envelope({ ...defaults(), [field]: value })));
@@ -264,12 +373,128 @@ test('invalid local language and naming values leave the draft and save queue un
     ['namingFields', [null, undefined, 'title', ['unknown'], ['title', 'title'], ['title', null], ['__proto__'], new Array(1)]],
     ['renameEnabled', ['yes', 1, undefined, null]],
     ['downloadDirectory', [null, 3, []]],
+    ['autoDownloadEnabled', ['yes', 1, undefined, null]],
+    ['allowSkipBlockedPage', ['yes', 1, undefined, null]],
+    ['autoDownloadFolder', [null, 3, []]],
   ]) for (const value of values) {
     assert.equal(env.controller.edit(field, value), false, field);
     assert.equal(env.controller.getState(), initial, field);
   }
   await env.time.advance(1000);
   assert.equal(saves(env.calls).length, 0);
+});
+
+test('workspace folder checks match the backend for portable and rejected paths', () => {
+  const normalizeClient = bundle().exports.normalizeAutoDownloadFolder;
+  const candidates = ['download_reference', 'papers/2026', 'papers\\2026', '参考文献/工程 2026', 'Cafe\u0301/papers-v2.1',
+    '_papers/-references', '', '.', '..', '../papers', 'papers/../other', '.git', 'papers/.hidden', 'papers//other',
+    '/papers', '\\papers', 'C:\\papers', 'C:papers', '\\\\server\\share', '\\\\?\\C:\\papers', 'papers:stream',
+    'papers ', 'papers.', 'CON', 'con.txt', 'LPT9.pdf', 'COM¹', 'LPT².log', 'NUL .txt', 'COM1  .data', 'CONIN$', 'paper\nname',
+    'paper\u202ename', 'paper\u200bname', 'papers／other', 'papers＼other', '%2e%2e', 'papers/',
+    'a'.repeat(241), '中'.repeat(81), Array(9).fill('papers').join('/'), Array(3).fill('a'.repeat(180)).join('/')];
+  for (const candidate of candidates) {
+    let expected;
+    try { expected = normalizeAutoDownloadFolder(candidate); } catch { expected = null; }
+    assert.equal(normalizeClient(candidate), expected, JSON.stringify(candidate));
+  }
+});
+
+for (const language of ['zh-CN', 'zh-TW', 'en-US']) test(`invalid workspace drafts stay editable and prevent unsafe saves in ${language}`, async context => {
+  const env = setup(call => response(envelope(call.body?.settings || { ...defaults(), language }, call.body ? 1 : 0)));
+  context.after(() => { env.controller.dispose(); env.loaded.dispose(); });
+  await env.controller.load();
+  env.controller.edit('autoDownloadFolder', '../escape');
+  env.controller.edit('autoDownloadEnabled', false);
+  await env.time.advance(2000);
+  assert.equal(saves(env.calls).length, 0);
+  assert.equal(env.controller.hasUnsaved(), true);
+  let tree = render(env.loaded, env.controller);
+  const input = nodes(tree).find(node => node.type === 'input' && node.props.id.endsWith('-autoDownloadFolder'));
+  assert.equal(input.props.value, '../escape');
+  assert.equal(input.props['aria-invalid'], true);
+  assert.match(input.props['aria-describedby'], /autoDownloadFolder-error/);
+  assert.ok(text(tree).includes(env.loaded.dictionaries()[language].invalidAutoDownloadFolder));
+  env.controller.edit('autoDownloadFolder', 'papers/');
+  await env.time.advance(1000);
+  assert.equal(saves(env.calls).length, 0);
+  env.controller.edit('autoDownloadFolder', 'papers\\2026');
+  await env.time.advance(600);
+  assert.equal(saves(env.calls).length, 1);
+  assert.equal(env.controller.getState().settings.autoDownloadFolder, 'papers/2026');
+  assert.equal(env.controller.getState().settings.autoDownloadEnabled, false);
+  assert.equal(env.controller.getState().saveState, 'saved');
+  tree = render(env.loaded, env.controller);
+  assert.equal(nodes(tree).find(node => node.type === 'input' && node.props.id.endsWith('-autoDownloadFolder')).props['aria-invalid'], false);
+});
+
+test('automatic download and human-abandonment choices persist independently of the staging directory', async context => {
+  let persisted = defaults();
+  let revision = 2;
+  const handler = call => {
+    if (call.body) { persisted = call.body.settings; revision++; }
+    return response(envelope(persisted, revision));
+  };
+  const env = setup(handler);
+  context.after(() => { env.controller.dispose(); env.loaded.dispose(); });
+  await env.controller.load();
+  let tree = render(env.loaded, env.controller);
+  const input = key => nodes(tree).find(node => node.type === 'input' && node.props.id.endsWith('-' + key));
+  input('autoDownloadEnabled').props.onChange({ target: { checked: false } });
+  input('allowSkipBlockedPage').props.onChange({ target: { checked: true } });
+  input('autoDownloadFolder').props.onChange({ target: { value: 'papers/selected' } });
+  await env.time.advance(600);
+  assert.equal(persisted.autoDownloadEnabled, false);
+  assert.equal(persisted.allowSkipBlockedPage, true);
+  assert.equal(persisted.autoDownloadFolder, 'papers/selected');
+  assert.equal(persisted.downloadDirectory, '');
+  assert.equal(persisted.renameEnabled, false);
+  assert.deepEqual(env.calls.map(call => call.url), ['api/dsh-academic-web-proxy/settings', 'api/dsh-academic-web-proxy/settings']);
+  const reopened = setup(handler);
+  context.after(() => reopened.controller.dispose());
+  await reopened.controller.load();
+  assert.deepEqual(plain(reopened.controller.getState().settings), persisted);
+  tree = render(env.loaded, reopened.controller);
+  assert.equal(input('autoDownloadEnabled').props.checked, false);
+  assert.equal(input('allowSkipBlockedPage').props.checked, true);
+  assert.equal(input('autoDownloadFolder').props.value, 'papers/selected');
+});
+
+test('revision conflicts merge new preferences without replacing independent remote choices', async context => {
+  let gets = 0;
+  const remote = { ...defaults(), autoDownloadEnabled: false, autoDownloadFolder: 'remote/papers', allowSkipBlockedPage: true, language: 'en-US' };
+  const env = setup(call => !call.body ? response(++gets === 1 ? envelope() : envelope(remote, 4))
+    : saves(env.calls).length === 1 ? response({ error: 'Revision conflict' }, 409) : response(envelope(call.body.settings, 5)));
+  context.after(() => { env.controller.dispose(); env.loaded.dispose(); });
+  await env.controller.load();
+  env.controller.edit('autoDownloadFolder', 'local/papers');
+  await env.time.advance(600);
+  await env.controller.load();
+  const review = nodes(render(env.loaded, env.controller)).find(node => node.type === 'details' && node.props.open);
+  assert.ok(text(review).includes('remote/papers'));
+  env.controller.mergeAndSave();
+  await env.time.advance(0);
+  assert.deepEqual(saves(env.calls)[1].body, { revision: 4, settings: { ...remote, autoDownloadFolder: 'local/papers' } });
+});
+
+test('an old save response cannot reset newer automatic download preferences', async context => {
+  const pending = defer();
+  const env = setup(call => !call.body ? response(envelope()) : saves(env.calls).length === 1
+    ? pending.promise : response(envelope(call.body.settings, 2)));
+  context.after(() => env.controller.dispose());
+  await env.controller.load();
+  env.controller.edit('autoDownloadEnabled', false);
+  await env.time.advance(600);
+  env.controller.edit('autoDownloadEnabled', true);
+  env.controller.edit('autoDownloadFolder', 'newer/papers');
+  env.controller.edit('allowSkipBlockedPage', true);
+  pending.resolve(response(envelope(saves(env.calls)[0].body.settings, 1)));
+  await settle();
+  assert.equal(env.controller.getState().settings.autoDownloadEnabled, true);
+  assert.equal(env.controller.getState().settings.autoDownloadFolder, 'newer/papers');
+  assert.equal(env.controller.getState().settings.allowSkipBlockedPage, true);
+  await env.time.advance(600);
+  assert.equal(saves(env.calls)[1].body.settings.autoDownloadFolder, 'newer/papers');
+  assert.equal(env.controller.getState().saveState, 'saved');
 });
 
 test('filename checkboxes use canonical order and update the example preview independently of opt-in', async t => {
@@ -784,7 +1009,7 @@ test('conflict merge retains independent naming checkbox edits and remote opt-in
   await env.controller.load();
   const review = nodes(render(env.loaded, env.controller)).find(node => node.type === 'details' && node.props.open);
   assert.ok(review);
-  for (const value of ['Interface language', 'Traditional Chinese', 'Enable PDF file renaming', 'Local download folder (absolute path)', 'Journal or conference', 'D:\\Paper Downloads']) {
+  for (const value of ['Interface language', 'Traditional Chinese', 'Enable PDF file renaming', 'Browser save / staging source folder (absolute path)', 'Journal or conference', 'D:\\Paper Downloads']) {
     assert.ok(text(review).includes(value), value);
   }
   env.controller.mergeAndSave();
