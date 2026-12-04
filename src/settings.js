@@ -4,11 +4,10 @@ import { homedir } from 'node:os';
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 import { normalizeHostname, validateSchemes } from './proxy.js';
 import { DEFAULT_NAMING_FIELDS, normalizeNamingFields } from './filename.js';
-import { pickTarget } from './native-surfaces.js';
 
-export const DEFAULT_SETTINGS = Object.freeze({ enabled: true, useDefaultHostnames: true, customHostnames: Object.freeze([]), loginUrlScheme: '', proxiedUrlScheme: '', language: 'zh-CN', renameEnabled: false, namingFields: DEFAULT_NAMING_FIELDS, downloadDirectory: '', autoDownloadEnabled: true, autoDownloadFolder: 'download_reference', allowSkipBlockedPage: false, browserTarget: 'dsh' });
+export const DEFAULT_SETTINGS = Object.freeze({ enabled: true, useDefaultHostnames: true, customHostnames: Object.freeze([]), loginUrlScheme: '', proxiedUrlScheme: '', language: 'zh-CN', renameEnabled: false, namingFields: DEFAULT_NAMING_FIELDS, downloadDirectory: '', autoDownloadEnabled: true, autoDownloadFolder: 'download_reference', allowSkipBlockedPage: false, browserTarget: 'electron' });
 const settingKeys = new Set(Object.keys(DEFAULT_SETTINGS));
-const downloadPreferenceKeys = ['autoDownloadEnabled', 'autoDownloadFolder', 'allowSkipBlockedPage', 'browserTarget'];
+const downloadPreferenceKeys = ['autoDownloadEnabled', 'autoDownloadFolder', 'allowSkipBlockedPage'];
 const own = (object, key) => Object.prototype.hasOwnProperty.call(object, key);
 const cloneSettings = settings => ({ ...settings, customHostnames: [...settings.customHostnames], namingFields: [...settings.namingFields] });
 function plainObject(value) {
@@ -75,7 +74,7 @@ export function validateSettings(input = {}) {
   if (typeof autoDownloadEnabled !== 'boolean' || typeof allowSkipBlockedPage !== 'boolean') throw new TypeError('自动下载与人工放弃选项必须为布尔值。');
   const autoDownloadFolder = normalizeAutoDownloadFolder(own(input, 'autoDownloadFolder') ? input.autoDownloadFolder : DEFAULT_SETTINGS.autoDownloadFolder);
   validateSchemes(loginUrlScheme, proxiedUrlScheme);
-  return { enabled, useDefaultHostnames, customHostnames, loginUrlScheme, proxiedUrlScheme, language, renameEnabled, namingFields, downloadDirectory, autoDownloadEnabled, autoDownloadFolder, allowSkipBlockedPage, browserTarget: pickTarget(input) };
+  return { enabled, useDefaultHostnames, customHostnames, loginUrlScheme, proxiedUrlScheme, language, renameEnabled, namingFields, downloadDirectory, autoDownloadEnabled, autoDownloadFolder, allowSkipBlockedPage, browserTarget: 'electron' };
 }
 function storeError(code, message, statusCode) {
   const error = new Error(message); error.code = code;

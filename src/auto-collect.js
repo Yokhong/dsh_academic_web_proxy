@@ -2,7 +2,7 @@ const manual = (reason, extra = {}) => ({ status: 'manual-required', reason, sav
 const sameTab = (before, after) => before && after && before.prefix === after.prefix && before.sessionId === after.sessionId && before.tabId === after.tabId && before.url === after.url;
 const snapshot = config => JSON.stringify([config.browserTarget, config.enabled, config.autoDownloadEnabled, config.autoDownloadFolder, config.downloadDirectory, config.renameEnabled, config.namingFields, config.useDefaultHostnames, config.customHostnames, config.loginUrlScheme, config.proxiedUrlScheme]);
 
-export function createAutoCollector({ ctx, settings, monitor, gate, identify, inspect, readArticle, listControls, transportCurrent = () => true, click, prepareSave }) {
+export function createAutoCollector({ ctx, settings, monitor, gate, identify, inspect, readArticle, listControls, transportCurrent = () => true, click, prepareSave, prepareTransfer }) {
   const attempts = new WeakMap();
   return async function collect(exec, page, rules, expectedDoi = '') {
     const config = settings();
@@ -34,27 +34,51 @@ export function createAutoCollector({ ctx, settings, monitor, gate, identify, in
     if (seen.has(key)) return manual('already-attempted-no-replay');
     if (seen.size >= 500) return manual('task-collection-limit');
     if (!isCurrent()) return manual('settings-or-task-changed');
-    const handle = await prepareSave(ctx, exec, config, metadata, { isCurrent });
-    try {
+    const handle = await prepareSave(ctx, exec, config, metadata, { isCurrent, managedElectron: true });
+    let transfer;
+    let cleanupRequired = false;
+    const wall = page => ({ wall: page });
+    const run = async () => {
       if (!handle?.ready) return manual('workspace-unavailable', { receipt: handle?.receipt ?? null });
+      if (typeof handle.admit !== 'function' || typeof handle.cleanup !== 'function' || typeof prepareTransfer !== 'function' || typeof handle.stagingDirectory !== 'string') return manual('managed-transfer-unavailable');
       const latest = await inspect(exec);
-      if (latest.kind !== 'ready') return gate.block(exec, latest);
+      if (latest.kind !== 'ready') return wall(latest);
       if (latest.url !== page.url || latest.readyState !== 'complete') return manual('page-changed');
       const again = await readMetadata();
       if (again?.pageUrl !== page.url || again.articleEvidence !== true || again.title !== metadata.title || again.doi !== metadata.doi) return manual('article-changed');
       const current = select(await readControls());
       if (!current || current.selector !== chosen.selector || current.label !== chosen.label || !sameTab(identity, await identify(exec, page.url))) return manual('control-or-tab-changed');
       const last = await inspect(exec);
-      if (last.kind !== 'ready') return gate.block(exec, last);
+      if (last.kind !== 'ready') return wall(last);
       if (last.url !== page.url || last.readyState !== 'complete' || !handle.ready || !isCurrent() || seen.has(key)) return manual('page-or-policy-changed');
+      if (await handle.admit() !== true || !isCurrent()) return manual('workspace-admission-changed');
+      transfer = await prepareTransfer(exec, { url: page.url, directory: handle.stagingDirectory });
+      if (!transfer || typeof transfer.arm !== 'function' || typeof transfer.completed !== 'function' || typeof transfer.cancel !== 'function' || !isCurrent()) return manual('managed-transfer-unavailable');
+      const armed = await transfer.arm();
+      if (armed?.challenge?.blocked === true) return wall({ kind: armed.challenge.kind === 'login' ? 'login' : 'challenge', url: armed.url });
+      if (armed !== true || !isCurrent() || !handle.ready || !sameTab(identity, await identify(exec, page.url)) || !isCurrent()) return manual('transfer-not-armed-or-tab-changed');
       seen.add(key);
       const clicked = await click(exec, chosen.selector, page.url, metadata);
-      if (clicked?.challenge?.blocked === true) return gate.block(exec, { kind: 'challenge', url: clicked.url });
+      if (clicked?.challenge?.blocked === true) return wall({ kind: clicked.challenge.kind === 'login' ? 'login' : 'challenge', url: clicked.url });
       if (clicked?.clicked !== true) return manual(clicked?.reason || 'click-not-confirmed');
       const afterClick = await inspect(exec);
-      if (afterClick.kind !== 'ready') return gate.block(exec, afterClick);
+      if (afterClick.kind !== 'ready') return wall(afterClick);
+      if (!isCurrent() || await transfer.completed() !== true || !isCurrent() || !handle.ready) return manual('native-download-not-confirmed', { clicked: true });
       const receipt = await handle.collect();
-      return { status: receipt.status, clicked: true, saved: receipt.status === 'saved' && receipt.saved === true, receipt };
-    } finally { handle?.cancel?.(); }
+      const saved = receipt?.status === 'saved' && receipt.saved === true && receipt.identityVerified === true && Number.isSafeInteger(receipt.bytes) && receipt.bytes > 0 && /^[0-9a-f]{64}$/.test(receipt.sha256) && typeof receipt.relativePath === 'string' && isCurrent();
+      return { status: saved ? 'saved' : 'not-saved', clicked: true, saved, receipt: { ...receipt, status: saved ? 'saved' : 'not-saved', saved, nativeDownloadConfirmed: true } };
+    };
+    let outcome;
+    try { outcome = await run(); }
+    finally {
+      let stopped = !transfer;
+      try { if (transfer) stopped = await transfer.cancel() === true; } catch { stopped = false; }
+      handle?.cancel?.();
+      if (stopped && typeof handle?.cleanup === 'function') {
+        try { cleanupRequired = await handle.cleanup() !== true; } catch { cleanupRequired = true; }
+      } else if (!stopped) cleanupRequired = true;
+    }
+    if (outcome.wall) outcome = await gate.block(exec, outcome.wall);
+    return cleanupRequired ? { ...outcome, cleanupRequired: true } : outcome;
   };
 }

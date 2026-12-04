@@ -8,8 +8,8 @@ import { normalizeAutoDownloadFolder } from '../src/settings.js';
 const source = await readFile(new URL('../client.js', import.meta.url), 'utf8');
 const plain = value => JSON.parse(JSON.stringify(value));
 const legacyDefaults = () => ({ enabled: true, useDefaultHostnames: true, customHostnames: [], loginUrlScheme: '', proxiedUrlScheme: '' });
-const defaults = () => ({ ...legacyDefaults(), language: 'zh-CN', renameEnabled: false, namingFields: ['title', 'year', 'platform'], downloadDirectory: '', autoDownloadEnabled: true, autoDownloadFolder: 'download_reference', allowSkipBlockedPage: false, browserTarget: 'dsh' });
-const envelope = (settings = defaults(), revision = 0, status = { mode: 'unconfigured' }) => ({ settings, revision, status, defaultHostnames: [...DEFAULT_HOSTNAMES] });
+const defaults = () => ({ ...legacyDefaults(), language: 'zh-CN', renameEnabled: false, namingFields: ['title', 'year', 'platform'], downloadDirectory: '', autoDownloadEnabled: true, autoDownloadFolder: 'download_reference', allowSkipBlockedPage: false, browserTarget: 'electron' });
+const envelope = (settings = defaults(), revision = 0, status = { mode: 'electron-only', target: 'electron', firstParty: true, pending: [] }) => ({ settings, revision, status, defaultHostnames: [...DEFAULT_HOSTNAMES] });
 const response = (data, status = 200) => ({ ok: status >= 200 && status < 300, status, json: async () => data });
 const defer = () => { let resolve, reject; const promise = new Promise((yes, no) => { resolve = yes; reject = no; }); return { promise, resolve, reject }; };
 const settle = async () => { for (let index = 0; index < 12; index++) await Promise.resolve(); };
@@ -114,72 +114,49 @@ function render(loaded, controller, language = 'zh') {
   return loaded.registrations[0].component({ controller, t: (key, vars) => dictionary[key].replace(/\{(\w+)\}/g, (_, name) => String(vars?.[name] ?? '')) });
 }
 
-test('the five localized choices stay explicit and no pairing occurs on mount', async () => {
-  for (const language of ['en-US','zh-CN','zh-TW']) {
-    const {controller,loaded,calls} = setup(() => response(envelope({...defaults(),language})));
-    await controller.load(); const tree = nodes(render(loaded,controller));
-    const picker = tree.find(node => node.type === 'select' && node.props.id.endsWith('browserTarget'));
-    assert.deepEqual(Array.from(nodes(picker).filter(node => node.type === 'option'), node => node.props.value), ['dsh','sidebar','electron','edge-existing','chrome-existing']);
-    assert.equal(picker.props.value,'dsh'); assert.deepEqual(saves(calls),[]); controller.dispose();
+test('all three locales show only the fixed Electron workflow without a target picker or pairing', async context => {
+  for (const language of ['en-US', 'zh-CN', 'zh-TW']) {
+    const environment = setup(() => response(envelope({ ...defaults(), language })));
+    context.after(() => { environment.controller.dispose(); environment.loaded.dispose(); });
+    await environment.controller.load();
+    const tree = render(environment.loaded, environment.controller);
+    const dictionary = environment.loaded.dictionaries()[language];
+    for (const label of ['browser', 'browserHint', 'browserHumanHint', 'modeElectron', 'modeElectronHint']) assert.ok(text(tree).includes(dictionary[label]), language + ' ' + label);
+    for (const required of ['Windows x64', 'Electron 45.6.1', 'academic_proxy_download', 'selector', 'inspectOnly:true', 'document.pdf']) assert.ok(text(tree).includes(required), language + ' ' + required);
+    assert.match(dictionary.downloadHumanHint, /未受管|Unmanaged/u);
+    assert.equal(nodes(tree).filter(node => node.type === 'select').length, 1);
+    assert.equal(nodes(tree).some(node => node.type === 'iframe' || /browserTarget|requestId|pairing/i.test(node.props.id || '')), false);
+    assert.doesNotMatch(text(tree), /AP1:|Edge|Chrome|配对|配對|pairing|sidebar|侧栏|側欄/i);
+    assert.deepEqual(environment.calls.map(call => [call.options.method, call.url]), [['GET', 'api/dsh-academic-web-proxy/settings']]);
+    assert.deepEqual(saves(environment.calls), []);
   }
 });
 
-test('private code and URL clear on exit, edits, timeout and stale responses', async () => {
-  const requestId = 'b'.repeat(32), code = ['AP1','30101','x'.repeat(43)].join(':'), url='https://journals.example.org/paper';
-  const late=defer(); let delayed=false;
-  const {controller,calls,time}=setup(call => call.options.method==='GET' ? response(envelope({...defaults(),browserTarget:'edge-existing'})) : delayed ? late.promise : response({code,url}));
-  await controller.load(); controller.setRequestId(requestId);
-  assert.equal(await controller.surfaceAction('pairing'),true); assert.equal(controller.getState().pairingCode,code); assert.equal(controller.getState().pairingPage,url);
-  assert.deepEqual(calls.at(-1).body,{requestId,target:'edge-existing',revision:0}); assert.equal(JSON.stringify(controller.getState().settings).includes(code),false);
-  await time.advance(120000); assert.equal(controller.getState().pairingCode,'');
-  delayed=true; const pending=controller.surfaceAction('pairing'); controller.edit('browserTarget','chrome-existing'); late.resolve(response({code,url}));
-  assert.equal(await pending,false); assert.equal(controller.getState().pairingCode,''); assert.equal(controller.getState().pairingPage,'');
-  controller.dispose();
-});
-
-test('a manual DSH request needs a human click; sidebar has no silent fallback', async () => {
-  const requestId='a'.repeat(32), url='https://journals.example.org/paper';
-  const {controller,calls,loaded}=setup(call => call.options.method==='GET' ? response(envelope()) : response({url,target:'dsh'}));
-  await controller.load(); controller.setRequestId(requestId); assert.equal(saves(calls).length,0);
-  assert.equal(await controller.surfaceAction('sidebar-link'),true); const iframe=nodes(render(loaded,controller)).find(node=>node.type==='iframe');
-  assert.equal(iframe.props.src,url); assert.equal(iframe.props.sandbox,'allow-scripts allow-forms'); assert.equal(iframe.props.referrerPolicy,'no-referrer');
-  const off=controller.subscribe(()=>{}); off(); assert.equal(controller.getState().panelUrl,''); controller.dispose();
-  const sidebar=setup(()=>response(envelope({...defaults(),browserTarget:'sidebar'})));
-  await sidebar.controller.load();sidebar.controller.setRequestId(requestId);assert.equal(await sidebar.controller.surfaceAction('sidebar-link'),false);assert.equal(saves(sidebar.calls).length,0);sidebar.controller.dispose();
-});
-
-test('official sidebar opens only if the same session and official implementation remain mounted', async () => {
-  for (const scenario of ['open','other-implementation','session-changed','replaced','unmounted']) {
-    const url = 'https://journals.example.org/paper', requestId = 'a'.repeat(32);
-    const officialId = '@deepseek-ai/dsh-client-ui-sidebar-browser';
-    let session = 'sample-task', browserId = scenario === 'other-implementation' ? 'other-browser' : officialId;
-    const delayed = defer(), opens = [], requests = [], cleanups = [];
-    const loaded = bundle(async (_url, options) => {
-      if (options.method === 'GET') return response(envelope({...defaults(),browserTarget:'sidebar'}));
-      requests.push(JSON.parse(options.body)); return delayed.promise;
-    });
-    loaded.ctx.inject = (services, callback) => {
-      assert.deepEqual(plain(services), ['sidebarRight','sidebarRightTabs']);
-      callback({ effect(setup) { const end=setup(); if (typeof end === 'function') cleanups.push(end); },
-        sidebarRight: {mounted:{getSnapshot:()=>session}, openTab:(name, options)=>opens.push([name,plain(options)])},
-        sidebarRightTabs: {get:()=>({id:browserId}), register:entry=>{assert.equal(entry.kind,'academic-proxy'); return ()=>{};}},
-        slots: {inject:(_name, setup)=>setup(), register:entry=>{assert.equal(entry.name,'sidebar.right.pane.tab');return ()=>{};}} });
-    };
-    loaded.exports.apply(loaded.ctx);
-    const controller = loaded.registrations[0].options.inject().controller;
-    try {
-      await controller.load(); controller.setRequestId(requestId);
-      const operation = controller.surfaceAction('sidebar-link');
-      if (scenario === 'session-changed') session = 'different-task';
-      if (scenario === 'replaced') browserId = 'different-browser';
-      if (scenario === 'unmounted') for (const cleanup of cleanups.reverse()) cleanup();
-      delayed.resolve(response({url,target:'sidebar'}));
-      assert.equal(await operation, scenario === 'open');
-      assert.deepEqual(requests, scenario === 'other-implementation' ? [] : [{requestId,revision:0,target:'sidebar',sessionId:'sample-task'}]);
-      assert.deepEqual(opens, scenario === 'open' ? [['browser',{params:{url}}]] : []);
-      assert.equal(controller.getState().panelUrl, '');
-    } finally { loaded.dispose(); }
+test('legacy target values normalize to Electron and cannot become editable settings', async context => {
+  for (const browserTarget of ['dsh', 'sidebar', 'electron', 'edge-existing', 'chrome-existing', 'future-target', undefined, null, {}, 42]) {
+    const environment = setup(call => response(envelope(call.body?.settings || { ...defaults(), browserTarget }, call.body ? 1 : 0)));
+    context.after(() => environment.controller.dispose());
+    await environment.controller.load();
+    assert.equal(environment.controller.getState().settings.browserTarget, 'electron');
+    const initial = environment.controller.getState();
+    for (const value of ['dsh', 'sidebar', 'electron', 'edge-existing', 'chrome-existing', null]) assert.equal(environment.controller.edit('browserTarget', value), false);
+    assert.equal(environment.controller.getState(), initial);
+    assert.equal(saves(environment.calls).length, 0);
+    environment.controller.edit('enabled', false);
+    await environment.time.advance(600);
+    assert.equal(saves(environment.calls)[0].body.settings.browserTarget, 'electron');
   }
+});
+
+test('settings mount depends only on React, slots and locale, with no browser service actions', () => {
+  const loaded = bundle();
+  loaded.ctx.inject = () => assert.fail('Unexpected browser service dependency');
+  loaded.exports.apply(loaded.ctx);
+  const controller = loaded.registrations[0].options.inject().controller;
+  for (const method of ['surfaceAction', 'setRequestId', 'clearSurface', 'present']) assert.equal(method in controller, false);
+  for (const field of ['requestId', 'pairingCode', 'panelUrl', 'presenting']) assert.equal(field in controller.getState(), false);
+  assert.doesNotMatch(source, /native-surfaces|dsh_browser_|browser_restrict|sidebarRight|sidebar\.right|AP1:/);
+  loaded.dispose();
 });
 
 test('registers an independent DSH settings section, three complete locales and disposable effects', () => {
@@ -237,12 +214,12 @@ test('DSH NEXT settings slots receive text labels and retain the controller acro
   assert.equal(loaded.registrations.length, 4);
 });
 
-for (const [language, title, filenameLabel, directoryLabel, mode, pendingLogin, pendingChallenge] of [
-  ['zh-CN', '学术网页代理', '文件名字段', '浏览器保存／暂存来源文件夹（绝对路径）', '桌面浏览器监测已启用', '请在对应原页面完成机构登录。', '请在对应原页面完成人机验证；自动操作已暂停。'],
-  ['zh-TW', '學術網頁代理', '檔名欄位', '瀏覽器儲存／暫存來源資料夾（絕對路徑）', '桌面瀏覽器監測已啟用', '請在對應原頁面完成機構登入。', '請在對應原頁面完成人機驗證；自動操作已暫停。'],
-  ['en-US', 'Academic Web Proxy', 'Filename fields', 'Browser save / staging source folder (absolute path)', 'Desktop browser monitoring active', 'Complete institutional login on the corresponding original page.', 'Complete human verification on the corresponding original page. Automatic actions are paused.'],
+for (const [language, title, filenameLabel, directoryLabel, mode] of [
+  ['zh-CN', '学术网页代理', '文件名字段', '旧版独立重命名来源文件夹（绝对路径）', '仅使用插件内置 Electron'],
+  ['zh-TW', '學術網頁代理', '檔名欄位', '舊版獨立重新命名來源資料夾（絕對路徑）', '僅使用外掛內建 Electron'],
+  ['en-US', 'Academic Web Proxy', 'Filename fields', 'Legacy standalone rename source folder (absolute path)', 'Plugin built-in Electron only'],
 ]) test(`renders the whole settings page in persisted ${language}, independently of the DSH locale`, async t => {
-  const status = { mode: 'desktop-bridge', message: '不要显示此服务端中文消息', pending: [
+  const status = { mode: 'electron-only', message: '不要显示此服务端中文消息', pending: [
     { id: 1, kind: 'login', message: '不要显示服务端登录文本' },
     { id: 2, kind: 'challenge', message: '不要显示服务端验证文本', presented: false },
   ] };
@@ -252,14 +229,14 @@ for (const [language, title, filenameLabel, directoryLabel, mode, pendingLogin, 
   const tree = render(env.loaded, env.controller, language === 'en-US' ? 'zh' : 'en');
   const content = text(tree);
   assert.equal(tree.props.lang, language);
-  for (const expected of [title, filenameLabel, directoryLabel, mode, pendingLogin, pendingChallenge]) assert.ok(content.includes(expected), expected);
-  assert.doesNotMatch(content, /不要显示|desktop-bridge/);
+  for (const expected of [title, filenameLabel, directoryLabel, mode]) assert.ok(content.includes(expected), expected);
+  assert.doesNotMatch(content, /不要显示|electron-only/);
   if (language === 'en-US') assert.doesNotMatch(content, /[\u3400-\u9fff]/u);
   const selector = nodes(tree).find(node => node.type === 'select');
   assert.equal(selector.props.value, language);
   assert.deepEqual(plain(nodes(selector).filter(node => node.type === 'option').map(node => node.props.value)), ['zh-CN', 'zh-TW', 'en-US']);
   const dictionary = env.loaded.dictionaries()[language];
-  for (const key of ['languageHint', 'renameHint', 'downloadDirectoryHint', 'namingHint', 'namingMissing', 'namingSafety', 'presentUnconfirmed', 'autoDownloadHint', 'autoDownloadFolderHint', 'downloadHumanHint', 'downloadResumeHint', 'allowSkipBlockedPageHint']) {
+  for (const key of ['languageHint', 'renameHint', 'downloadDirectoryHint', 'namingHint', 'namingMissing', 'namingSafety', 'browserHumanHint', 'autoDownloadHint', 'autoDownloadFolderHint', 'downloadHumanHint', 'downloadResumeHint', 'allowSkipBlockedPageHint']) {
     assert.ok(content.includes(dictionary[key]), key);
   }
   for (const input of nodes(tree).filter(node => ['input', 'select'].includes(node.type))) {
@@ -276,7 +253,9 @@ for (const [language, title, filenameLabel, directoryLabel, mode, pendingLogin, 
   assert.equal(nodes(tree).find(node => node.type === 'input' && node.props.id.endsWith('-allowSkipBlockedPage')).props.checked, false);
   assert.equal(nodes(tree).find(node => node.type === 'input' && node.props.id.endsWith('-autoDownloadFolder')).props.value, 'download_reference');
   const downloadCard = nodes(tree).find(node => node.type === 'section' && node.props['aria-labelledby'].endsWith('-downloads'));
-  assert.equal(nodes(downloadCard).filter(node => node.type === 'input' && node.props.id.endsWith('-downloadDirectory')).length, 1);
+  assert.equal(nodes(downloadCard).filter(node => node.type === 'input' && node.props.id.endsWith('-downloadDirectory')).length, 0);
+  const namingCard = nodes(tree).find(node => node.type === 'section' && node.props['aria-labelledby'].endsWith('-naming'));
+  assert.equal(nodes(namingCard).filter(node => node.type === 'input' && node.props.id.endsWith('-downloadDirectory')).length, 1);
   assert.equal(nodes(tree).filter(node => node.type === 'input' && node.props.id.endsWith('-downloadDirectory')).length, 1);
   for (const action of ['academic_proxy_open', 'autoDownload:false', 'autoDownload:true', 'academic_proxy_check({resume:true})']) assert.ok(text(downloadCard).includes(action), action);
 });
@@ -512,7 +491,7 @@ test('filename checkboxes use canonical order and update the example preview ind
   assert.equal(text(nodes(tree()).find(node => node.type === 'output')), 'Academic Web Proxy Research_Ming Zhang_2025_Example Research Journal_Example.org.pdf');
   assert.equal(env.controller.getState().settings.renameEnabled, false);
   for (const field of ['title', 'author', 'year', 'venue', 'platform']) toggleField(field, false);
-  assert.equal(text(nodes(tree()).find(node => node.type === 'output')), 'Original filename is kept');
+  assert.equal(text(nodes(tree()).find(node => node.type === 'output')), 'document.pdf (managed default)');
   assert.match(text(tree()), /Missing fields are skipped/);
   assert.match(text(tree()), /Invalid filename characters are replaced/);
   assert.match(text(tree()), /backend numbers duplicate filenames automatically/);
@@ -530,6 +509,7 @@ test('preview skips missing values, replaces filename characters and keeps the o
   assert.equal(filenamePreview({ title: 'Missing author' }, ['author'], 'download-17.pdf'), 'download-17.pdf');
   assert.equal(filenamePreview({ title: '   ' }, ['title'], 'download-18.pdf'), 'download-18.pdf');
   assert.equal(filenamePreview({ title: 'A title' }, [], 'download-19.pdf'), 'download-19.pdf');
+  assert.equal(filenamePreview({ title: 'A title' }, []), 'document.pdf');
 });
 
 test('loaded, edited and submitted naming arrays are cloned and canonically ordered', async t => {
@@ -752,8 +732,8 @@ test('custom domain edits work independently when defaults and global proxy are 
 });
 
 test('all known proxy runtime modes use the selected local dictionary instead of server messages', async t => {
-  const modes = { starting: 'modeStarting', restricted: 'modeRestricted', unconfigured: 'modeUnconfigured', disabled: 'modeDisabled', unavailable: 'modeUnavailable', 'desktop-bridge': 'modeDesktop', 'tools-only': 'modeToolsOnly' };
-  let currentStatus = { mode: 'starting', message: '服务器中文状态原文' };
+  const modes = { 'electron-only': 'modeElectron', disabled: 'modeDisabled' };
+  let currentStatus = { mode: 'electron-only', message: '服务器中文状态原文' };
   const env = setup(call => response(call.url.endsWith('/status') ? currentStatus : envelope(defaults(), 0, currentStatus)));
   t.after(() => { env.controller.dispose(); env.loaded.dispose(); });
   await env.controller.load();
@@ -773,7 +753,7 @@ test('all known proxy runtime modes use the selected local dictionary instead of
 
 test('renaming status renders only backend readiness and valid pending counts in all three languages', async t => {
   const modes = { ready: 'renamingReady', disabled: 'renamingDisabled', 'needs-directory': 'renamingNeedsDirectory', 'directory-unavailable': 'renamingDirectoryUnavailable', unsupported: 'renamingUnsupported' };
-  let currentStatus = { mode: 'desktop-bridge', renaming: { enabled: true, mode: 'ready', pending: 2, recent: [{ status: 'future-outcome', filename: 'not-proof-of-success.pdf' }] } };
+  let currentStatus = { mode: 'electron-only', renaming: { enabled: true, mode: 'ready', pending: 2, recent: [{ status: 'future-outcome', filename: 'not-proof-of-success.pdf' }] } };
   const env = setup(call => response(call.url.endsWith('/status') ? currentStatus : envelope(defaults(), 0, currentStatus)));
   t.after(() => { env.controller.dispose(); env.loaded.dispose(); });
   await env.controller.load();
@@ -798,8 +778,8 @@ test('renaming status renders only backend readiness and valid pending counts in
   }
 });
 
-test('tool registration, automatic mode and paused renaming stay distinct in every language', async context => {
-  let currentStatus = { mode: 'tools-only', toolCompatibility: { mode: 'registered', prefix: 'dsh_browser_', scope: 'profile', providerVerified: false }, renaming: { mode: 'ready', ready: false, pending: 0 } };
+test('configuration status never claims running windows or trusts obsolete browser tool reports', async context => {
+  let currentStatus = { mode: 'electron-only', target: 'electron', firstParty: true, toolCompatibility: { mode: 'registered', prefix: 'dsh_browser_', scope: 'profile', providerVerified: true }, renaming: { mode: 'ready', ready: false, pending: 0 } };
   const environment = setup(call => response(call.url.endsWith('/status') ? currentStatus : envelope(defaults(), 0, currentStatus)));
   context.after(() => { environment.controller.dispose(); environment.loaded.dispose(); });
   await environment.controller.load();
@@ -807,18 +787,15 @@ test('tool registration, automatic mode and paused renaming stay distinct in eve
   for (const language of ['zh-CN', 'zh-TW', 'en-US']) {
     environment.controller.edit('language', language);
     const dictionary = environment.loaded.dictionaries()[language];
-    for (const [mode, key] of Object.entries({ registered: 'toolRegistered', partial: 'toolPartial', unavailable: 'toolUnavailable' })) {
+    for (const mode of ['registered', 'partial', 'unavailable']) {
       currentStatus = { ...currentStatus, toolCompatibility: { ...currentStatus.toolCompatibility, mode } };
       await environment.controller.refreshStatus();
       const content = text(render(environment.loaded, environment.controller));
-      for (const label of [key, 'modeToolsOnlyHint', 'toolStatus', 'toolScopeProfile', 'toolUnverified', 'renamingPaused']) assert.ok(content.includes(dictionary[label]), language + ' ' + label);
-      assert.ok(content.includes('dsh_browser_*'));
+      for (const label of ['modeElectron', 'modeElectronHint', 'renamingPaused']) assert.ok(content.includes(dictionary[label]), language + ' ' + label);
+      assert.doesNotMatch(content, /dsh_browser_|providerVerified|registered|browser_/);
       assert.equal(content.includes(dictionary.renamingReady), false);
     }
   }
-  currentStatus = { mode: 'tools-only', toolCompatibility: { mode: 'registered', prefix: 'browser_', scope: 'task', providerVerified: false } };
-  await environment.controller.refreshStatus();
-  assert.ok(text(render(environment.loaded, environment.controller)).includes(environment.loaded.dictionaries()['en-US'].toolScopeTask));
 });
 
 test('unknown backend status data stays useful while URL secrets remain masked', async t => {
@@ -830,19 +807,19 @@ test('unknown backend status data stays useful while URL secrets remain masked',
   const content = text(render(env.loaded, env.controller));
   assert.match(content, /new-adapter-mode/);
   assert.match(content, /Adapter fault at https:\/\/example.org\/check\?…#…/);
-  assert.match(content, /Provider diagnostic https:\/\/example.org\/help\?…/);
+  assert.doesNotMatch(content, /Provider diagnostic/);
   assert.doesNotMatch(content, /user:|secret|private|#fragment/);
 });
 
 test('status polling uses only /status and late status cannot overwrite settings edits', async t => {
-  const env = setup(call => response(call.url.endsWith('/status') ? { mode: 'desktop-bridge', pending: [] } : call.body ? envelope(call.body.settings, 1) : envelope()));
+  const env = setup(call => response(call.url.endsWith('/status') ? { mode: 'electron-only', pending: [] } : call.body ? envelope(call.body.settings, 1) : envelope()));
   t.after(() => env.controller.dispose());
   await env.controller.load();
   const stop = env.controller.subscribe(() => {});
   env.controller.edit('loginUrlScheme', 'local');
   await env.time.advance(0);
   assert.equal(env.controller.getState().settings.loginUrlScheme, 'local');
-  assert.equal(env.controller.getState().status.mode, 'desktop-bridge');
+  assert.equal(env.controller.getState().status.mode, 'electron-only');
   await env.time.advance(5000);
   assert.equal(env.calls.filter(call => call.url.endsWith('/settings') && call.options.method === 'GET').length, 1);
   assert.equal(env.calls.filter(call => call.url.endsWith('/status')).length, 2);
@@ -859,32 +836,25 @@ test('an absent optional status endpoint stops polling and keeps settings respon
   env.controller.subscribe(() => {});
   await env.time.advance(0);
   assert.equal(env.controller.getState().statusUnavailable, true);
-  assert.equal(env.controller.getState().status.mode, 'unconfigured');
+  assert.equal(env.controller.getState().status.mode, 'electron-only');
   await env.time.advance(20000);
   assert.equal(env.calls.length, 2);
 });
 
-test('pending pages show exact guest IDs and masked URLs, and POST only the exact record ID', async t => {
-  const pending = [{ id: 47, guestId: 'guest-exact-007', url: 'https://user:secret@login.example.edu/check?ticket=private#token', message: 'Login https://login.example.edu/check?ticket=private' }];
-  const presentation = defer();
-  const env = setup(call => call.url.endsWith('/present') ? presentation.promise : response(call.url.endsWith('/status')
-    ? { mode: 'desktop-bridge', pending } : envelope(defaults(), 0, { mode: 'desktop-bridge', pending })));
+test('obsolete global pending pages expose no browser control or cross-task page data', async t => {
+  const pending = [{ id: 47, guestId: 'guest-exact-007', url: 'https://user:secret@pending.example.test/check?ticket=private#token', message: 'Login https://pending.example.test/check?ticket=private' }];
+  const env = setup(call => response(call.url.endsWith('/status')
+    ? { mode: 'electron-only', pending } : envelope(defaults(), 0, { mode: 'electron-only', pending })));
   t.after(() => { env.controller.dispose(); env.loaded.dispose(); });
   await env.controller.load();
   const tree = render(env.loaded, env.controller);
-  assert.match(text(tree), /guest-exact-007/);
-  assert.match(text(tree), /https:\/\/login.example.edu\/check\?…/);
-  assert.doesNotMatch(text(tree), /secret|private|#token|user:/);
-  const show = nodes(tree).find(node => node.type === 'button' && node.props['aria-label'] === '展示对应浏览器页面: guest-exact-007');
-  assert.ok(show);
-  show.props.onClick();
-  void env.controller.present(47);
-  assert.equal(env.calls.filter(call => call.url.endsWith('/present')).length, 1);
-  assert.deepEqual(env.calls.find(call => call.url.endsWith('/present')).body, { id: 47 });
-  presentation.resolve(response({ presented: true }));
-  await settle();
-  assert.deepEqual(plain(env.controller.getState().presenting), []);
-  assert.deepEqual(plain(env.controller.getState().presented), ['number:47']);
+  assert.doesNotMatch(text(tree), /guest-exact-007|pending\.example\.test|secret|private|#token|user:/);
+  assert.equal('present' in env.controller, false);
+  assert.equal(nodes(tree).some(node => node.type === 'button' && /展示|顯示|present/i.test(text(node))), false);
+  await env.controller.refreshStatus();
+  assert.deepEqual(env.calls.map(call => [call.options.method, call.url]), [
+    ['GET', 'api/dsh-academic-web-proxy/settings'], ['GET', 'api/dsh-academic-web-proxy/status'],
+  ]);
 });
 
 test('leaving the settings section preserves its draft and finishes the queued save', async t => {
@@ -968,15 +938,6 @@ test('a failed reload during editing leaves a retryable draft and no hidden save
   assert.equal(env.controller.getState().saveState, 'saved');
 });
 
-test('a negative presentation acknowledgement remains an actionable error', async t => {
-  const env = setup(call => response(call.url.endsWith('/present') ? { presented: false } : envelope()));
-  t.after(() => env.controller.dispose());
-  await env.controller.load();
-  await env.controller.present(47);
-  assert.equal(env.controller.getState().presentError.key, 'presentUnconfirmed');
-  assert.deepEqual(plain(env.controller.getState().presented), []);
-});
-
 test('conflict merges preserve remote additions while applying local hostname removals', async t => {
   let gets = 0;
   const base = { ...defaults(), customHostnames: ['remove.example.org', 'unchanged.example.org'] };
@@ -1009,7 +970,7 @@ test('conflict merge retains independent naming checkbox edits and remote opt-in
   await env.controller.load();
   const review = nodes(render(env.loaded, env.controller)).find(node => node.type === 'details' && node.props.open);
   assert.ok(review);
-  for (const value of ['Interface language', 'Traditional Chinese', 'Enable PDF file renaming', 'Browser save / staging source folder (absolute path)', 'Journal or conference', 'D:\\Paper Downloads']) {
+  for (const value of ['Interface language', 'Traditional Chinese', 'Enable PDF file renaming', 'Legacy standalone rename source folder (absolute path)', 'Journal or conference', 'D:\\Paper Downloads']) {
     assert.ok(text(review).includes(value), value);
   }
   env.controller.mergeAndSave();

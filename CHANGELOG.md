@@ -1,30 +1,34 @@
-# Changelog
+# Changelog / 更新记录
 
-## 0.3.0 — first-party browser source / 自有浏览器源码
+## 0.3.0 — Electron-only local variant / 仅内置 Electron 的本地变体
 
-- Replace the third-party browser-plugin dependency with bundled, task-authorized browser components. 本实现不需要 `dsh-builtin-browser` 或其补丁，也不调用其浏览器工具作为后备。
-- Provide manual DSH settings-panel and conversation-sidebar views, a separately human-launched Electron application, and a bundled Edge/Chrome MV3 extension for a human-authorized tab in an existing profile. 手动 iframe 不提供跨域页面读取；载体不可用时不偷偷换浏览器。
-- Bind pairing to one task, surface and connection. Only authenticated Settings exposes a short-lived, one-use AP1 code; tools return a public request ID, not the code. 断开、过期或任务结束后重新配对；配对本身不重放打开或点击。
-- Restrict the local protocol to `open`, `inspect`, `identity`, `href`, `metadata`, `controls`, and `click`. There is no arbitrary-script, credential-read, cookie-export, or direct-download operation. 专用操作不等于任意浏览器控制。
-- Preserve the four `academic_proxy_*` tools and valid 0.1/0.2 settings. The default DSH surface is manual; automatic collection remains conditional on an authorized, readable article tab and workspace permissions. 旧配置兼容不代表保留旧第三方浏览器连接。
-- Stop for human login or CAPTCHA in the original tab. Only explicit confirmation plus a same-tab recheck can resume; abandonment is an optional human decision, never a recommended shortcut. 不解答、不重试、不绕过验证码，不自动重放。
-- Keep the workspace-relative `download_reference` destination, optional explicit staging source, metadata naming, and verified new-PDF receipts. A click, pairing code, viewer or Save As dialog is not a saved file. 文件收集不改浏览器全局下载目录。
-- Rewrite bilingual setup, compatibility, privacy and release guides for this implementation. [Validation](docs/VALIDATION.md) distinguishes native-tree evidence from earlier builds; no inherited test totals or publication claims.
+This source keeps package version `0.3.0` at the user's request. It is a separate implementation, not a replacement for an existing GitHub tag, release asset or npm version. Publication requires an unused version/tag and newly verified artifacts; no remote publication is implied here.
 
-This entry describes source changes, not a published release or a completed live-browser test. 本条目不是远端发布或真实浏览器验收记录。
+本地源码按要求保留 `0.3.0`，与此前交付物分开保存。现有 GitHub `v0.3.0` 不移动；已发布的 npm 同名同版本不可覆盖。
 
-## 0.2.1 — historical / 历史版本
+- Use one task-owned Electron window. An explicit approved `academic_proxy_open` starts or connects it; status, check and download never start a browser in the background. / 每个任务使用自己的 Electron 窗口，只有明确打开请求可以启动。
+- Bundle the official Electron 45.6.1 runtime for Windows x64 in individually checksummed parts smaller than 25 MB. Other platforms are unsupported and do not fall back to a local browser installation. / Windows x64 随包提供离线运行时，不搜索系统浏览器。
+- Remove human pairing, external browser extensions and third-party DSH browser-tool dependencies. Do not borrow a personal browser profile. / 无配对码、扩展安装或个人档复用。
+- Handle Electron's dynamically imported desktop entry and remove its internal file-access default without relaxing the effective security checks. Add an explicit, offline `npm run check:window` for the complete source tree. / 修正桌面入口与默认开关检查，增加独立实窗自检。当前实窗未就绪，不作为稳定版推荐。
+- Stop at login or human verification in the original task window. Resumption requires a real human response and the same page; no uncertain action is replayed. / 登录与验证码由本人处理，不代填、不解决、不重试验证。
+- Collect only an eligible article's actual primary PDF control. Require this click's native completion plus stable, identity-matched bytes in task-authorized storage before reporting a saved receipt. / 点击或打开阅读器都不等于保存成功。
+- Preserve old institutional settings and optional naming preferences. `downloadDirectory` remains only the old independent renaming source; it does not feed managed collection. / 旧重命名目录不驱动新的受管保存。
 
-- Adapt legacy and modern third-party browser tool names through the host registry.
-- Disable background navigation without proven task ownership; strengthen block detection, click acknowledgement and configuration handling.
-- Retain conservative PDF renaming and old settings. These browser adapters are superseded by the first-party design above.
+See [Upgrade guide](docs/UPGRADING.md), [Compatibility](docs/COMPATIBILITY.md) and [Validation](docs/VALIDATION.md) for migration, declarations and evidence boundaries. Results from earlier 0.3.0 variants are not reused.
 
-## 0.2.0 — historical / 历史版本
+## Earlier implementations / 历史实现
 
-- Add Simplified Chinese, Traditional Chinese and US English settings, plus optional metadata-based PDF renaming.
-- Require local completion evidence and an unambiguous article match before renaming; otherwise keep the original file.
+### 0.2.1
 
-## 0.1.0 — historical / 历史版本
+- Adapted legacy and newer third-party browser tool names, preserved existing settings, and disabled background navigation that could not prove task ownership.
+- 修复工具命名兼容与设置保存；无法证明任务归属的后台导航保持关闭。
 
-- Add proxy templates, exact independent hostnames, saved settings and four academic tools.
-- The original profile-scoped monitor is not authority to control other tasks in this implementation.
+### 0.2.0
+
+- Added optional metadata-based PDF naming and Simplified Chinese, Traditional Chinese and US English settings.
+- 增加可选论文元数据命名与三语设置。
+
+### 0.1.0
+
+- Initial institutional proxy rules and explicit academic tool workflow.
+- 初始机构代理规则与显式学术工具流程。

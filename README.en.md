@@ -1,61 +1,59 @@
-# DSH Academic Web Proxy 0.3.0
+# DSH Academic Web Proxy — Electron-only
 
-[简体中文](README.md) · [Usage](docs/GUIDE.md) · [Upgrade](docs/UPGRADING.md) · [Compatibility](docs/COMPATIBILITY.md) · [Validation](docs/VALIDATION.md)
+[简体中文](README.md) · [User guide](docs/GUIDE.md) · [Upgrade guide](docs/UPGRADING.md) · [Validation](docs/VALIDATION.md)
 
-Open academic pages through institution-provided proxy rules and, when authorization, page identity and file evidence all permit it, collect a paper's PDF into the current task workspace.
+Open academic pages through your institutional rules in the plugin's bundled, task-owned Electron window. No pairing code, browser extension, Edge/Chrome personal profile or third-party DSH browser plugin is required. The DSH browser and sidebar are not substitute surfaces.
 
-**This first-party implementation does not require `dsh-builtin-browser`, another DSH browser plugin, or a patch to one.** It includes manual DSH views, an Edge/Chrome extension and standalone Electron application source. It does not install, launch or take over a personal browser automatically. This document is not proof of publication, installation or live-browser acceptance.
+**This is a separate local `0.3.0` variant, not a publication claim.** Earlier deliveries and the GitHub `v0.3.0` tag stay unchanged. A published npm version cannot be overwritten; remote distribution requires a new unused version and tag. See [Releasing](docs/RELEASING.md).
 
-## Choose a surface
+**Test candidate: Windows GUI acceptance failed.** The bundled runtime verified and extracted offline, but the blank window exited before it was ready. A separate probe in the same environment traced the failure to Chromium's check after creating its Windows sandbox desktop; the underlying OS cause is unknown. The 388 passing checks on each of three SDK configurations do not establish login or PDF download. Do not disable the sandbox to start it. See [Validation](docs/VALIDATION.md).
 
-| Settings selection | Intended use | Boundary |
-| --- | --- | --- |
-| DSH embedded panel (default) | Manual browsing inside plugin Settings | Sandboxed iframe; no cross-origin DOM, automated clicks or collection; sites may refuse framing |
-| Official DSH right sidebar | Manual browsing in the original conversation's official Browser | Requires the official host slot; the Desktop sidebar prohibits downloads and Web pages may refuse framing |
-| Edge / Chrome · current profile | One intended paper tab with existing login state | The human loads the bundled extension and grants its toolbar action access to that tab, not other tabs or profile files |
-| Independent Electron window | An isolated, temporary academic browser | The human supplies a supported official Electron runtime and launches it separately; no inherited personal login; closing ends the connection |
+## Getting started
 
-Only the three paired targets (Edge, Chrome and Electron) have bounded academic operations. Both DSH views are manual. A missing capability, cross-origin grant or save facility leaves a manual step; the plugin never substitutes a browser/profile or changes the system default browser.
+1. Use **Windows x64** and a DSH version within the [declared range](docs/COMPATIBILITY.md). The complete package includes official **Electron 45.6.1** in parts smaller than 25 MB each. First open verifies and extracts it locally; it does not download or search for another Electron installation. Other OS/architecture combinations do not start.
+2. Open the plugin Settings and check the institutional hostnames and login/proxied URL templates. Both templates start empty. The plugin does not supply or guess institutional credentials, private addresses or proxy rules.
+3. Check automatic collection and its workspace-relative destination. They default to enabled and `download_reference`. The destination is inside the **current task workspace**; global browser download settings are unchanged.
+4. Explicitly request `academic_proxy_open` for an authorized public HTTPS academic URL allowed by your rules. HTTP, private-network addresses and URLs containing a username/password are unsupported. Only this entry can start the task window. Status, check and download never start or retry a browser.
+5. Complete login, CAPTCHA or human verification yourself in the **original task window**. The tool stops and asks for human confirmation. If a hold remains, use `academic_proxy_check({ resume: true })` to request confirmation; do not repeat it after the hold has cleared.
+6. Read the file receipt. **A successful click, an open PDF viewer or native download completion alone does not prove a paper was saved into the workspace.**
 
-## First use
+A closed window or failed launch is not automatically reopened in the same task. The user must start a new task. The plugin does not switch browsers, borrow a personal profile or replay an uncertain operation.
 
-1. Install a reviewed copy of this package through DSH plugin management and open Academic Web Proxy settings. Enter the templates supplied by your institution. Default hostnames are an exact-match list, not an institutional configuration. Keep real templates, credentials and pairing codes out of chat.
-2. Select **Browser surface** and wait for the settings to be saved. Default `dsh` is manual. To keep an existing Edge/Chrome profile, load the bundled extension as described in [Usage](docs/GUIDE.md). Electron is also launched by the human; neither requires a third-party DSH browser plugin.
-3. Ask `academic_proxy_open` in the current conversation to open the paper URL or DOI. Its initial request ID is **not navigation success**. Paste it into **Request ID from this task** in Settings.
-4. **DSH panel:** click **Open on selected surface**. **Sidebar:** return to the original conversation, select Academic Web Proxy in its right-sidebar guide, enter the ID and open the official Browser. Stop if framing is refused or the official slot is absent.
-5. **Edge/Chrome/Electron:** click **Generate temporary pairing code** in Settings and review the approved target address shown there. Personally open that address and authorize the page in the correct surface, then enter the code in its bundled controller. Never send the private AP1 code to chat. Pairing does not replay the earlier request; explicitly request an open again after pairing, and renew a page grant manually if required.
-6. For file collection, confirm the current task can write to its workspace. The destination defaults to `download_reference`, relative to that workspace. An optional browser staging source is an existing absolute directory. Leaving it empty observes only the destination; the plugin never guesses Downloads/Desktop or changes global browser download settings.
+## Automatic collection and manual clicks
 
-**Automatic collection is enabled by preference, not guaranteed by default.** On an authorized surface, `academic_proxy_open`, or `academic_proxy_download` without a selector or inspect-only flag, attempts a single action only after confirming the article, same-page state, unique primary-PDF control and write permission. Pass `autoDownload: false` to browse only for one open; `true` never overrides the global off switch. New tabs, cross-origin actions, popups, forms, supplements, ambiguous controls and native PDF viewers may require human action.
+- With automatic collection enabled, `academic_proxy_open` may try one eligible primary PDF control on a readable, identified article page. `autoDownload: false` makes that open browse-only; `true` never overrides the global off setting.
+- `academic_proxy_download({ inspectOnly: true })` only inspects controls and never clicks. Without `inspectOnly` or a `selector`, collection enabled uses managed saving; collection disabled only lists controls.
+- An explicit `selector` preserves **manual single-click** behavior, limited to a confirmed eligible primary PDF control on the current article. It never fetches or guesses a PDF URL, and a manual click is not reported as a saved-file receipt.
+- Managed saving binds **this click, native download completion and private staging**, then checks task write permission, file stability, PDF parsing and article identity, and byte hashes. Only a successful receipt reports the workspace-relative path and file evidence.
+- Without metadata naming, the initial filename is `document.pdf`; existing files are not overwritten. With naming enabled, the selected `title`, `author`, `year`, `venue` and `platform` fields form the name. Missing values are not invented.
+- Viewer-only behavior, incomplete downloads, mismatched identity or denied writes return a specific failure/not-saved result for human handling. They do not trigger another click. A human Save As action is not itself a managed receipt.
 
-## Human verification and file results
+## Existing settings and safety
 
-- When a paired surface detects login or CAPTCHA, it stops in the original tab and asks the human. It does not enter credentials, solve, retry or bypass verification. Only an explicit human response and a ready check of the same connection/tab can clear the hold.
-- If the initial human response already cleared the hold, do not request it again. Use `academic_proxy_check({ resume: true })` only while still held. Skip, cancellation, timeout and an unavailable human are not success. Clearing a hold does not replay navigation or a click.
-- `allowSkipBlockedPage` is off by default. Enabling it only permits an explicit human choice to abandon the operation; it does not recommend abandonment or treat a native Skip button as consent.
-- `clicked: true`, pairing success, a PDF viewer or a Save As dialog is not a saved file. Only a `saved: true` file receipt confirms a new, stable, parseable, identity-matched workspace PDF, with a relative path, byte size and SHA-256.
-- Workspace collection retains the source and never overwrites a target. Save dialogs or observation timeouts require human handling. Optional legacy in-place renaming is separate from workspace collection. Names use only selected fields; missing values are not invented, and a safe original filename is retained when no selected field is usable.
+Institutional rules and naming preferences from 0.1/0.2 are retained. Historical `browserTarget` values normalize to `electron`. The old `downloadDirectory` may still feed **independent legacy renaming**, but it is not a managed-save source or staging directory and never causes default Downloads/Desktop scanning.
 
-## Four tools
+Personal-browser cookies, saved passwords and history are not imported. Login, CAPTCHA and 2FA belong to the human: the agent does not enter, solve, retry or bypass them. `resume: true` asks for a real response; it is not automatic consent. Skip, cancellation, timeout, another window or an uncleared challenge is not success. Optional abandonment is off by default and requires the human's explicit selection when offered; it is not a recommended way to keep collecting.
 
 | Tool | Purpose |
 | --- | --- |
-| `academic_proxy_status` | This task's selected surface, connection, human hold and collection preference; no pairing secrets |
-| `academic_proxy_open` | Open an approved academic target or create a manual/pairing request, not a general browser |
-| `academic_proxy_check` | Check the authorized article tab; `resume: true` requests a human response only while held |
-| `academic_proxy_download` | List candidates or use the uniquely confirmed real primary-PDF control; a selector never permits arbitrary links |
+| `academic_proxy_status` | Read configuration, task-window and collection state; does not start |
+| `academic_proxy_open` | Open an allowed URL in the task-owned window; optionally collect |
+| `academic_proxy_check` | Inspect an existing page or explicitly request human resumption |
+| `academic_proxy_download` | Inspect/manually click an eligible control, or collect through managed saving |
 
-Valid 0.1/0.2 settings and all four tool names remain supported. Old third-party browser connections are not inherited. Node requires at least `22.19`; see [Compatibility](docs/COMPATIBILITY.md) for host declarations. Settings support Simplified Chinese, Traditional Chinese and US English.
+Settings support Simplified Chinese, Traditional Chinese and US English. The [User guide](docs/GUIDE.md) covers states and failures; [Privacy](docs/PRIVACY.md) distinguishes staging, papers, settings and publication metadata; [NOTICE](NOTICE) identifies bundled components and licenses.
 
-## Check the complete source
+## Source and verification
+
+From the complete source root:
 
 ```sh
 npm ci --ignore-scripts
 npm run check
 npm test
-npm pack --pack-destination .
+npm pack --dry-run --ignore-scripts
 ```
 
-These commands validate the complete source locally; they do not install it into a running DSH host. Offline tests are not extension, Electron, institutional-login or real-download acceptance. Use this implementation's [validation record](docs/VALIDATION.md), not totals from an earlier package.
+**Optional blank-window check:** From the complete source checkout with dependencies installed, run `npm run check:window` on a Windows x64 interactive desktop. It starts only the bundled Electron, checks the same blank task-window identity over private IPC, then closes it after five seconds. It opens no website and performs no login or download. A human can verify visibility separately. Failure returns a nonzero exit code without switching browsers. Default builds and unit tests do not launch a window.
 
-[Privacy and authorization](docs/PRIVACY.md) · [Releasing](docs/RELEASING.md) · [Changelog](CHANGELOG.md) · [Issues](https://github.com/Yokhong/dsh_academic_web_proxy/issues)
+[Public repository](https://github.com/Yokhong/dsh_academic_web_proxy) · [Report an issue](https://github.com/Yokhong/dsh_academic_web_proxy/issues)

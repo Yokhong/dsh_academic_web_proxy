@@ -1,13 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, readdir, rm } from 'node:fs/promises';
 import { DEFAULT_HOSTNAMES } from '../src/default-hostnames.js';
 import { createHandlers, installRoutes } from '../src/routes.js';
 import { registerFirstPartyTools } from '../src/first-party-tools.js';
 import { defineTool } from '@deepseek-ai/dsh-tools';
 import { DEFAULT_SETTINGS } from '../src/settings.js';
 import { apply, inject } from '../src/index.js';
-import { resolve } from 'node:path';
+import { isAbsolute, join, relative, resolve, sep } from 'node:path';
 
 test('default domains exactly match the public hostname fixture', async () => {
   const hosts = JSON.parse(await readFile(new URL('./fixtures/default-hostnames.json', import.meta.url), 'utf8'));
@@ -18,18 +18,21 @@ test('default domains exactly match the public hostname fixture', async () => {
 test('tools compile against the actual installed DSH SDK and render output', async () => {
   const definitions = [];
   registerFirstPartyTools({ tools: { get: name => definitions.find(definition => definition.name === name), register: definition => definitions.push(definition) } }, {
-    monitor: { status: () => ({ mode: 'unconfigured', pending: [] }) },
+    monitor: { disposed: false },
     settings: () => DEFAULT_SETTINGS,
-    hub: {}, panels: {}, downloads: {status: () => ({enabled:false})},
+    host: { state: (_exec, target) => { assert.equal(target, 'electron'); return { status: 'idle' }; }, ensure: () => assert.fail('Only an explicit approved open can start Electron.') },
+    downloads: { status: () => ({ enabled: false }) },
     defineTool,
   });
   assert.deepEqual(definitions.map(tool => tool.name), ['academic_proxy_status', 'academic_proxy_open', 'academic_proxy_check', 'academic_proxy_download']);
   for (const definition of definitions) {
     assert.equal(definition.parameters.type, 'object');
+    assert.equal(definition.timeoutMs, definition.name === 'academic_proxy_open' ? 120_000 : 60_000);
     assert.equal(definition.output.render({}, { status: 'ready' })[0].type, 'text');
   }
   const result = await definitions[0].execute({}, {agent:{id:'test',session:{id:'test'}}, signal:new AbortController().signal});
   assert.equal(result.configured, false);
+  assert.deepEqual(result.browser, { target: 'electron', state: 'idle', firstParty: true, automation: false });
   await assert.rejects(definitions[1].execute({}, {}));
 });
 
@@ -40,7 +43,7 @@ function handlers(options = {}) {
     if (opts.revision !== revision) throw Object.assign(new Error('Conflict'), { statusCode: 409 });
     settings = next; revision++;
   } };
-  const monitor = { status: () => ({ mode: 'unconfigured', pending: [] }), configure: () => { configured++; }, tick: async () => {}, present: async id => ({ presented: true, id }) };
+  const monitor = { status: () => ({ mode: 'electron-only', target: 'electron', firstParty: true, pending: [] }), configure: () => { configured++; }, tick: () => assert.fail('Settings do not poll or start browsers.') };
   return { routes: createHandlers({ store, monitor, ready: Promise.resolve(), ...options }), count: () => configured, saves: () => saves };
 }
 const request = (body, method = 'POST') => new Request('http://localhost/api/dsh-academic-web-proxy/settings', { method, headers: { 'content-type': 'application/json' }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
@@ -82,18 +85,14 @@ test('settings POST rejects absent or non-object settings before saving or confi
   assert.equal(saves(), 1);
 });
 
-test('settings and status expose optional browser registration facts without inventing availability', async () => {
-  let compatibility = { mode: 'unavailable', prefix: null, available: [], missing: ['open'], providerVerified: false, scope: 'profile' };
-  const { routes } = handlers({ browserStatus: () => compatibility });
+test('settings and status expose configuration only and ignore obsolete external browser callbacks', async () => {
+  const { routes } = handlers({ browserStatus: () => assert.fail('External browser tools must not be probed.') });
   const settingsResponse = await (await routes.settings(request(undefined, 'GET'))).json();
-  assert.deepEqual(settingsResponse.status.toolCompatibility, compatibility);
+  const expected = { mode: 'electron-only', target: 'electron', firstParty: true, pending: [] };
+  assert.deepEqual(settingsResponse.status, expected);
   const statusResponse = await (await routes.status(request(undefined, 'GET'))).json();
-  assert.deepEqual(statusResponse.toolCompatibility, compatibility);
-  compatibility = { ...compatibility, mode: 'partial', available: ['open'], missing: ['snapshot'] };
-  assert.deepEqual((await (await routes.status(request(undefined, 'GET'))).json()).toolCompatibility, compatibility);
-  const legacy = handlers().routes;
-  assert.equal(Object.hasOwn((await (await legacy.settings(request(undefined, 'GET'))).json()).status, 'toolCompatibility'), false);
-  assert.equal(Object.hasOwn(await (await legacy.status(request(undefined, 'GET'))).json(), 'toolCompatibility'), false);
+  assert.deepEqual(statusResponse, expected);
+  assert.doesNotMatch(JSON.stringify(statusResponse), /toolCompatibility|prefix|sessionId|tabId|https?:/);
 });
 
 test('plugin actions use only the authenticated host API route registry', () => {
@@ -105,50 +104,61 @@ test('plugin actions use only the authenticated host API route registry', () => 
   assert.deepEqual(registrations.map(route => [route.path, route.methods]), [
     ['/api/dsh-academic-web-proxy/settings', ['GET', 'POST']],
     ['/api/dsh-academic-web-proxy/status', ['GET']],
-    ['/api/dsh-academic-web-proxy/present', ['POST']],
   ]);
 });
 
 
-test('persisted settings return immediately even while background browser polling waits', async () => {
-  let finish;
-  const blocked = new Promise(resolve => { finish = resolve; });
+test('persisted settings return without starting any browser or legacy download polling', async () => {
   let ticks = 0;
   const store = { get: () => DEFAULT_SETTINGS, revision: 0, async save() { this.revision++; } };
-  const monitor = { configure() {}, status: () => ({ mode: 'starting' }), tick: () => { ticks++; return blocked; } };
-  const routes = createHandlers({ store, monitor, ready: Promise.resolve() });
-  let completed = false;
-  const response = routes.settings(request({ settings: DEFAULT_SETTINGS, revision: 0 })).then(value => { completed = true; return value; });
-  await new Promise(resolve => setImmediate(resolve));
-  try {
-    assert.equal(ticks, 1);
-    assert.equal(completed, true, 'Persistence response must not wait for browser polling');
-    assert.equal((await (await response).json()).revision, 1);
-  } finally { finish(); }
+  const monitor = { configure() {}, status: () => ({ mode: 'electron-only' }), tick: () => { ticks++; assert.fail('Browser polling is forbidden here.'); } };
+  let configured = 0;
+  const downloads = { configure() { configured++; }, tick: () => { ticks++; assert.fail('Saving preferences must not initiate file collection.'); } };
+  const routes = createHandlers({ store, monitor, downloads, ready: Promise.resolve() });
+  const response = await routes.settings(request({ settings: DEFAULT_SETTINGS, revision: 0 }));
+  assert.equal((await response.json()).revision, 1); assert.equal(ticks, 0); assert.equal(configured, 1);
 });
 
 
-test('the exported plugin mounts with real SDK tools and host-owned services', async () => {
-  const disposers = [], definitions = [], routes = [], observers = [];
+test('the exported plugin mounts real SDK tools and only host-owned routes without starting Electron', async context => {
+  const testRoot = resolve('test/tmp'); await mkdir(testRoot, { recursive: true });
+  const profile = await mkdtemp(join(testRoot, 'electron-plugin-mount-'));
+  context.after(async () => { const offset = relative(testRoot, profile); assert.ok(offset && offset !== '..' && !offset.startsWith(`..${sep}`) && !isAbsolute(offset)); await rm(profile, { recursive: true, force: true }); });
+  const disposers = [], definitions = [], routes = [], observers = [], dependenciesUsed = [], prompts = [];
   const effect = callback => { const dispose = callback(); if (dispose) disposers.push(dispose); };
   const ctx = {
-    get: name => name === 'profileContext' ? { dir: resolve('test/tmp/plugin-mount-empty-profile') } : undefined,
+    get: name => name === 'profileContext' ? { dir: profile } : undefined,
     tools: { get: name => definitions.find(definition => definition.name === name), register: definition => definitions.push(definition) },
-    systemPrompt: { section: section => assert.equal(section.name, 'tool:dsh-academic-web-proxy') },
+    systemPrompt: { section: section => prompts.push(section) },
     effect,
     on: (event, callback) => observers.push([event, callback]),
     inject(dependencies, callback) {
-      if (dependencies[0] === 'webServer') callback({ effect, webServer: { port: 54321 } });
+      dependenciesUsed.push(dependencies);
       if (dependencies[0] === 'connection') callback({ connection: { fetch: { register: route => routes.push(route) } } });
     },
   };
   try {
-    assert.ok(inject.includes('profileContext'));
+    assert.deepEqual(inject, ['tools', 'systemPrompt', 'profileContext']);
     apply(ctx);
     const settings = await (await routes.find(route => route.path.endsWith('/settings')).fetch(request(undefined, 'GET'))).json();
     assert.equal(settings.settings.loginUrlScheme, '');
+    assert.equal(settings.settings.browserTarget, 'electron'); assert.equal(settings.revision, 0);
+    assert.equal(settings.status.mode, 'electron-only');
     assert.equal(definitions.length, 4);
     assert.deepEqual(observers, []);
-    assert.deepEqual(routes.map(route => route.path.split('/').at(-1)), ['settings','status','present','pairing','disconnect','sidebar-link']);
+    assert.deepEqual(routes.map(route => [route.path, route.methods]), [
+      ['/api/dsh-academic-web-proxy/settings', ['GET', 'POST']],
+      ['/api/dsh-academic-web-proxy/status', ['GET']],
+    ]);
+    assert.deepEqual(dependenciesUsed, [['connection']]);
+    assert.equal(prompts.length, 1); assert.equal(prompts[0].name, 'tool:dsh-academic-web-proxy'); assert.match(prompts[0].text, /bundled Electron/);
+    const agent = { id: 'synthetic-mount-task', session: { id: 'synthetic-mount-task' }, ctx: { effect, fiber: { assertActive() {} } } };
+    const exec = { agent, signal: new AbortController().signal };
+    const status = await definitions.find(tool => tool.name === 'academic_proxy_status').execute({}, exec);
+    assert.deepEqual(status.browser, { target: 'electron', state: 'idle', firstParty: true, automation: false });
+    for (const name of ['academic_proxy_check', 'academic_proxy_download']) assert.equal((await definitions.find(tool => tool.name === name).execute({}, exec)).reason, 'window-not-connected');
+    await assert.rejects(definitions.find(tool => tool.name === 'academic_proxy_open').execute({ url: 'https://unrelated.example.org/private' }, exec), /configured publisher or DOI/);
+    const after = await definitions.find(tool => tool.name === 'academic_proxy_status').execute({}, exec); assert.equal(after.browser.state, 'idle');
+    assert.deepEqual(await readdir(profile), []);
   } finally { for (const dispose of disposers.reverse()) await dispose(); }
 });

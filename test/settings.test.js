@@ -31,6 +31,7 @@ test('version 0.1 settings migrate safely to disabled naming and an independent 
   assert.equal(migrated.autoDownloadEnabled, true);
   assert.equal(migrated.autoDownloadFolder, 'download_reference');
   assert.equal(migrated.allowSkipBlockedPage, false);
+  assert.equal(migrated.browserTarget, 'electron');
   assert.deepEqual(migrated.namingFields, ['title', 'year', 'platform']);
   assert.equal(migrated.loginUrlScheme, login);
   migrated.namingFields.push('author');
@@ -81,6 +82,38 @@ test('workspace collection defaults persist without creating a destination folde
   assert.deepEqual(await readdir(directory), ['settings.json']);
 });
 
+test('every historical browser target migrates to Electron without rewriting the version 1 envelope', async context => {
+  const { filePath, directory } = await fixture(context);
+  for (const browserTarget of ['dsh', 'sidebar', 'electron', 'edge-existing', 'chrome-existing', 'future-target', '', null, false, 42, [], {}]) {
+    const legacy = { ...DEFAULT_SETTINGS, browserTarget, language: 'zh-TW', loginUrlScheme: login,
+      customHostnames: ['journals.example.org'], namingFields: ['author', 'venue'], renameEnabled: true,
+      downloadDirectory: directory, autoDownloadEnabled: false, autoDownloadFolder: 'papers/reviewed', allowSkipBlockedPage: true };
+    const serialized = JSON.stringify({ version: 1, revision: 18, settings: legacy });
+    await writeFile(filePath, serialized);
+    const store = new SettingsStore({ filePath });
+    assert.deepEqual(await store.load(), { ...legacy, browserTarget: 'electron' });
+    assert.equal(store.revision, 18);
+    assert.equal(await readFile(filePath, 'utf8'), serialized);
+    const result = await store.save({ ...store.get(), browserTarget }, { revision: 18 });
+    assert.equal(result.settings.browserTarget, 'electron');
+    const persisted = JSON.parse(await readFile(filePath, 'utf8'));
+    assert.equal(persisted.version, 1);
+    assert.equal(persisted.revision, 19);
+    assert.deepEqual(persisted.settings, { ...legacy, browserTarget: 'electron' });
+  }
+});
+
+test('browser target input is never evaluated or allowed to switch the fixed runtime', () => {
+  assert.equal(DEFAULT_SETTINGS.browserTarget, 'electron');
+  assert.equal(validateSettings({}).browserTarget, 'electron');
+  for (const browserTarget of [undefined, Symbol('legacy'), () => { throw new Error('must not execute'); }, { toString() { throw new Error('must not coerce'); } }]) {
+    assert.equal(validateSettings({ browserTarget }).browserTarget, 'electron');
+  }
+  let invoked = false;
+  assert.throws(() => validateSettings(Object.defineProperty({}, 'browserTarget', { get() { invoked = true; return 'sidebar'; } })), TypeError);
+  assert.equal(invoked, false);
+});
+
 test('workspace folder validation accepts only bounded safe relative components', () => {
   for (const [input, expected] of [
     ['download_reference', 'download_reference'], ['papers/2026', 'papers/2026'],
@@ -107,8 +140,8 @@ test('workspace folder validation accepts only bounded safe relative components'
 test('an old client cannot reset saved download preferences by omitting new fields', async context => {
   const { filePath } = await fixture(context);
   const store = new SettingsStore({ filePath });
-  const preferences = { autoDownloadEnabled: false, autoDownloadFolder: 'references/reviewed', allowSkipBlockedPage: true, browserTarget: 'edge-existing' };
-  await store.save({ ...DEFAULT_SETTINGS, ...preferences });
+  const preferences = { autoDownloadEnabled: false, autoDownloadFolder: 'references/reviewed', allowSkipBlockedPage: true, browserTarget: 'electron' };
+  await store.save({ ...DEFAULT_SETTINGS, ...preferences, browserTarget: 'edge-existing' });
   const reopened = new SettingsStore({ filePath });
   const oldClient = { language: 'en-US', enabled: false, loginUrlScheme: login };
   const first = await reopened.save(oldClient, { revision: 1 });
@@ -126,7 +159,7 @@ test('an old client cannot reset saved download preferences by omitting new fiel
 test('queued legacy saves merge missing preferences at write time and snapshot supplied values', async context => {
   const { filePath } = await fixture(context);
   const store = new SettingsStore({ filePath });
-  const next = { autoDownloadEnabled: false, autoDownloadFolder: 'papers/new', allowSkipBlockedPage: true };
+  const next = { autoDownloadEnabled: false, autoDownloadFolder: 'papers/new', allowSkipBlockedPage: true, browserTarget: 'chrome-existing' };
   const first = store.save(next);
   const oldClient = { language: 'zh-TW' };
   const second = store.save(oldClient);
@@ -138,6 +171,7 @@ test('queued legacy saves merge missing preferences at write time and snapshot s
   assert.equal(saved.settings.autoDownloadEnabled, false);
   assert.equal(saved.settings.allowSkipBlockedPage, true);
   assert.equal(saved.settings.language, 'zh-TW');
+  assert.equal(saved.settings.browserTarget, 'electron');
   assert.equal(saved.revision, 2);
 });
 
@@ -146,15 +180,16 @@ test('settings route preserves old-client preferences and rejects unsafe folders
   const store = new SettingsStore({ filePath });
   await store.save({ ...DEFAULT_SETTINGS, autoDownloadEnabled: false, autoDownloadFolder: 'papers/saved', allowSkipBlockedPage: true });
   let reconfigured = 0;
-  const monitor = { status: () => ({ mode: 'tools-only' }), configure: () => reconfigured++, tick: async () => {} };
+  const monitor = { status: () => ({ mode: 'electron-only' }), configure: () => reconfigured++ };
   const handlers = createHandlers({ store, monitor, ready: Promise.resolve() });
   const request = body => new Request('https://example.org/api/settings', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
-  const result = await handlers.settings(request({ revision: 1, settings: { language: 'en-US' } }));
+  const result = await handlers.settings(request({ revision: 1, settings: { language: 'en-US', browserTarget: 'sidebar' } }));
   assert.equal(result.status, 200);
   const payload = await result.json();
   assert.equal(payload.settings.autoDownloadEnabled, false);
   assert.equal(payload.settings.autoDownloadFolder, 'papers/saved');
   assert.equal(payload.settings.allowSkipBlockedPage, true);
+  assert.equal(payload.settings.browserTarget, 'electron');
   assert.equal(reconfigured, 1);
   const before = await readFile(filePath, 'utf8');
   const invalid = await handlers.settings(request({ revision: 2, settings: { autoDownloadFolder: '../escape' } }));

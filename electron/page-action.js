@@ -1,6 +1,6 @@
 export function academicPageAction(op, args = {}) {
   const fail = () => { throw new Error('page-action-refused'); };
-  const schemas = { open: ['url'], inspect: [], identity: [], href: [], metadata: ['hostname'], controls: [], click: ['selector', 'url'] };
+  const schemas = { inspect: [], identity: [], href: [], metadata: ['hostname'], controls: [], prepareClick: ['selector', 'url'], click: ['selector', 'url', 'destination'] };
   if (!Object.hasOwn(schemas, op) || !args || typeof args !== 'object' || Array.isArray(args) || Object.keys(args).some(key => !schemas[op].includes(key))) fail();
   if (schemas[op].some(key => typeof args[key] !== 'string' || args[key].length > (key === 'selector' ? 2048 : 4096))) fail();
   const publicUrl = (value, base) => {
@@ -8,7 +8,7 @@ export function academicPageAction(op, args = {}) {
     try {
       const parsed = new URL(value, base);
       const host = parsed.hostname.toLowerCase().replace(/\.$/u, '');
-      if (!['http:', 'https:'].includes(parsed.protocol) || parsed.username || parsed.password || parsed.port || !host.includes('.') || /[:\[\]]/u.test(host) || /^[\d.]+$/u.test(host)) return null;
+      if (parsed.protocol !== 'https:' || parsed.username || parsed.password || parsed.port || !host.includes('.') || /[:\[\]]/u.test(host) || /^[\d.]+$/u.test(host)) return null;
       if (/(?:^|\.)(?:localhost|local|internal|intranet|home|lan|corp|onion|invalid)$/u.test(host) || /(?:^|\.)(?:localtest\.me|lvh\.me|nip\.io|sslip\.io|localhost\.direct)$/u.test(host)) return null;
       return parsed;
     } catch { return null; }
@@ -45,14 +45,6 @@ export function academicPageAction(op, args = {}) {
   if (op === 'inspect') return inspection;
   if (kind !== 'ready') return { ...(op === 'click' ? { clicked: false } : {}), challenge: { blocked: true, kind }, url: page.href };
   if (document.readyState !== 'complete') fail();
-  if (op === 'open') {
-    const destination = publicUrl(args.url);
-    if (!destination) fail();
-    if (destination.href === page.href) return { opened: true, url: page.href };
-    if (destination.origin !== page.origin) return { url: page.href, manual: true, reason: 'reauthorization-required' };
-    location.assign(destination.href);
-    return { opened: true, url: destination.href };
-  }
   if (op === 'metadata') {
     if (args.hostname && (args.hostname.length > 253 || !/^[a-z\d.-]+$/iu.test(args.hostname) || !publicUrl(`https://${args.hostname}/`))) fail();
     const keys = new Set(['citation_title', 'citation_author', 'citation_authors', 'citation_publication_date', 'citation_date', 'citation_journal_title', 'citation_conference_title', 'citation_doi', 'dc.title', 'dc.creator', 'dc.date', 'dc.identifier.doi', 'prism.doi']);
@@ -164,7 +156,7 @@ export function academicPageAction(op, args = {}) {
     const selector = path.join(' > ');
     if (selector.length > 2048 || document.querySelectorAll(selector).length !== 1) continue;
     candidates.push({ label, selector, frame: null, score: pdf ? 9 : 6, primaryArticlePdf: pdf, primaryArticleDocument: true, automatic: false });
-    nodes.set(selector, node);
+    nodes.set(selector, { node, destination: destination.href });
   }
   const truncated = links.length > 2000 || candidates.length > 30;
   const preferred = candidates.filter(candidate => candidate.primaryArticlePdf);
@@ -174,7 +166,9 @@ export function academicPageAction(op, args = {}) {
   if (op === 'controls') return { url: page.href, candidates: candidates.slice(0, 30), framesPresent: document.querySelectorAll('iframe,frame').length > 0, truncated, ambiguous: eligible.length > 1, automaticSelector };
   if (args.url !== page.href || args.selector !== automaticSelector || !automaticSelector) return { clicked: false, url: page.href };
   const selected = nodes.get(automaticSelector);
-  if (!selected || !visible(selected) || typeof selected.click !== 'function') return { clicked: false, url: page.href };
-  selected.click();
+  if (!selected || !visible(selected.node) || typeof selected.node.click !== 'function') return { clicked: false, url: page.href };
+  if (op === 'prepareClick') return { prepared: true, url: page.href, selector: automaticSelector, destination: selected.destination };
+  if (args.destination !== selected.destination) return { clicked: false, url: page.href };
+  selected.node.click();
   return { clicked: true, url: page.href };
 }

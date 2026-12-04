@@ -2,8 +2,7 @@ import { defineTool } from '@deepseek-ai/dsh-tools';
 import { SettingsStore } from './settings.js';
 import { PaperDownloadMonitor } from './download-monitor.js';
 import { registerFirstPartyTools } from './first-party-tools.js';
-import { createNativeHub } from './native-hub.js';
-import { createPanelRequests, pickTarget } from './native-surfaces.js';
+import { createElectronHost } from './electron-host.js';
 import { createHandlers, installRoutes } from './routes.js';
 import { resolveSettingsPath } from './host-context.js';
 
@@ -12,8 +11,7 @@ export const inject = ['tools', 'systemPrompt', 'profileContext'];
 
 export function apply(ctx) {
   const store = new SettingsStore({ filePath: resolveSettingsPath(ctx) });
-  const hub = createNativeHub();
-  const panels = createPanelRequests();
+  const host = createElectronHost();
   let collectionHolds = 0;
   let disposed = false;
   const settings = () => store.get();
@@ -23,29 +21,28 @@ export function apply(ctx) {
     get disposed() { return disposed; }, get restricted() { return disposed || !settings().enabled; },
     configure() {
       const value = settings();
-      const next = JSON.stringify([value.enabled, pickTarget(value), value.loginUrlScheme, value.proxiedUrlScheme, value.useDefaultHostnames, value.customHostnames]);
-      if (fingerprint !== undefined && next !== fingerprint) { hub.revokeAll(); panels.clear(); }
+      const next = JSON.stringify([value.enabled, value.loginUrlScheme, value.proxiedUrlScheme, value.useDefaultHostnames, value.customHostnames]);
+      if (fingerprint !== undefined && next !== fingerprint) host.revokeAll();
       fingerprint = next;
     },
-    status() { const value = settings(); return { mode: value.enabled ? 'first-party' : 'disabled', target: pickTarget(value), firstParty: true, pending: [], renaming: downloads.status() }; },
-    async tick() {}, async present() { return { presented: false, reason: 'use-the-original-authorized-tab' }; },
+    status() { return { mode: settings().enabled ? 'electron-only' : 'disabled', target: 'electron', firstParty: true, pending: [], renaming: downloads.status() }; },
   };
   const ready = store.load().then(() => { monitor.configure(); downloads.configure(); });
   ready.catch(() => ctx.logger?.warn?.('dsh-academic-web-proxy: settings unavailable.'));
   ctx.effect(() => {
     void ready.then(() => { if (!disposed) downloads.start(); }).catch(() => {});
-    return async () => { disposed = true; panels.dispose(); await Promise.all([hub.dispose(), downloads.stop()]); };
+    return async () => { disposed = true; await Promise.all([host.dispose(), downloads.stop()]); };
   });
-  installRoutes(ctx, createHandlers({ store, monitor, downloads, ready, hub, panels }));
+  installRoutes(ctx, createHandlers({ store, monitor, downloads, ready }));
   const duringCollection = async operation => {
     collectionHolds++;
     try { await downloads.flight; return await operation(); }
     finally { collectionHolds--; }
   };
-  registerFirstPartyTools(ctx, { monitor, downloads, settings, ready, hub, panels, defineTool, duringCollection });
+  registerFirstPartyTools(ctx, { monitor, downloads, settings, ready, host, defineTool, duringCollection });
 
   ctx.systemPrompt.section({
     name: 'tool:dsh-academic-web-proxy', order: 155,
-    text: 'Academic proxy: use only the four academic_proxy tools and the user-selected first-party surface. A request ID is not an opened page. For pairing-required, give the public request ID to the user, who redeems it in plugin Settings and connects the chosen browser themselves. Never request, view, copy, or enter the private pairing code in chat or automate Settings. For manual-surface the user opens that request in the plugin panel; no page read or click is available. Never use another browser, switch profiles, create a replacement profile or replay a denied or uncertain action. On login or CAPTCHA stop in that original tab. Never enter credentials, simulate input, solve, retry or bypass a challenge. check({resume:true}) asks a real human and is not itself confirmation. For browse-only pass autoDownload:false. Inspect or click only actual article PDF controls; never direct-fetch or guess links. Report a workspace save only on a verified saved receipt, not on a click or viewer opening.',
+    text: 'For an explicitly requested academic article use only the four academic_proxy tools. Open starts the bundled Electron window for this task; no pairing, external browser or personal profile is used. A running window is not a confirmed article. For browsing only set autoDownload:false. Never retry a denied or uncertain action or replace the window. At login or verification stop and ask the human to finish in the original window. Never enter credentials, simulate input, solve or bypass a challenge. check({resume:true}) requests a real human answer; it is not consent. Inspect or click only the actual visible primary PDF control. Never guess or fetch a PDF URL. Report saved only from a verified workspace receipt, not from a click or viewer.',
   });
 }

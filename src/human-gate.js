@@ -141,7 +141,7 @@ export function createHumanGate(ctx, { settings, inspect, identify }) {
       exec.signal.throwIfAborted();
       if (pending(exec)) return blocked(exec);
       const key = taskKey(exec);
-      const record = { kind: page?.kind === 'login' ? 'login' : 'challenge', reason: 'human-required', waiting: false, binding: true, identity: null, lifecycleActive: true };
+      const record = { kind: ['login', 'external'].includes(page?.kind) ? page.kind : 'challenge', reason: page?.kind === 'external' ? 'external-redirect-needs-human-review' : 'human-required', waiting: false, binding: true, identity: null, lifecycleActive: true };
       records.set(key, record);
       record.dispose = exec.agent.ctx?.effect?.(() => () => {
         if (record.lifecycleActive) {

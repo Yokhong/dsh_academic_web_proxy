@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdir, mkdtemp, rm, rmdir, writeFile, readFile, readdir, rename, symlink, link, lstat, unlink } from 'node:fs/promises';
-import { isAbsolute, join, relative, sep } from 'node:path';
+import { mkdir, mkdtemp, rm, rmdir, writeFile, readFile, readdir, rename, symlink, link, lstat, unlink, realpath } from 'node:fs/promises';
+import { basename, dirname, isAbsolute, join, relative, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { PDFDocument } from 'pdf-lib';
 import { prepareWorkspaceDownload } from '../src/workspace-download.js';
@@ -458,4 +458,315 @@ test('all selected metadata missing preserves the safe original and records miss
   assert.equal(receipt.status, 'saved');
   assert.equal(receipt.filename, 'original.pdf');
   assert.deepEqual(receipt.missingFields, ['venue']);
+});
+
+test('managed preparation owns a private workspace directory without exposing its absolute path', async context => {
+  const environment = await fixture(context, { downloadDirectory: 'not-a-local-path' });
+  const handle = await environment.prepare(paper, { managedElectron: true });
+  assert.equal(handle.ready, true);
+  assert.equal(dirname(handle.stagingDirectory), environment.destination);
+  assert.match(basename(handle.stagingDirectory), /^\.academic-electron-[a-f0-9-]{36}$/);
+  assert.equal(Object.getOwnPropertyDescriptor(handle, 'stagingDirectory').enumerable, false);
+  assert.equal(handle.receipt.sourceMode, 'managed-electron');
+  assert.equal(handle.receipt.method, 'managed-staging');
+  assert.equal(handle.receipt.nativeDownloadConfirmed, false);
+  assert.doesNotMatch(JSON.stringify(handle), /workspace-collection-|academic-electron-/);
+  assert.deepEqual(await readdir(handle.stagingDirectory), []);
+  if (process.platform !== 'win32') assert.equal((await lstat(handle.stagingDirectory)).mode & 0o777, 0o700);
+  assert.equal(await handle.admit(), true);
+  assert.equal(await handle.cleanup(), true);
+  assert.equal(await handle.cleanup(), true);
+  assert.equal(await handle.admit(), false);
+  assert.deepEqual(await readdir(environment.destination), []);
+});
+
+test('managed collection copies only its admitted document and reports a temporary original honestly', async context => {
+  const environment = await fixture(context);
+  const handle = await environment.prepare(paper, { managedElectron: true });
+  assert.equal(await handle.admit(), true);
+  await environment.save('unrelated.pdf', paper, environment.destination);
+  await environment.save('outside.pdf');
+  const bytes = await environment.save('document.pdf', paper, handle.stagingDirectory);
+  const receipt = await handle.collect();
+  assert.equal(receipt.status, 'saved');
+  assert.equal(receipt.saved, true);
+  assert.equal(receipt.originalPreserved, false);
+  assert.equal(receipt.nativeDownloadConfirmed, false);
+  assert.equal(receipt.identityVerified, true);
+  assert.equal(receipt.relativePath, 'download_reference/document.pdf');
+  assert.deepEqual(await readFile(join(environment.destination, 'document.pdf')), bytes);
+  assert.deepEqual(await readFile(join(handle.stagingDirectory, 'document.pdf')), bytes);
+  assert.equal(await handle.cleanup(), true);
+  assert.deepEqual((await readdir(environment.destination)).sort(), ['document.pdf', 'unrelated.pdf']);
+  assert.deepEqual(await readdir(environment.staging), ['outside.pdf']);
+});
+
+test('managed mode never lists or collects configured or other workspace downloads', async context => {
+  const environment = await fixture(context);
+  const listed = [];
+  const original = environment.services.fs.listDir;
+  environment.services.fs.listDir = async (...args) => { listed.push(args[0].path); return original(...args); };
+  const handle = await environment.prepare(paper, { managedElectron: true });
+  assert.equal(await handle.admit(), true);
+  await environment.save('document.pdf');
+  await environment.save('document.pdf', paper, environment.destination);
+  assert.equal((await handle.collect()).status, 'not-saved');
+  assert.ok(listed.every(path => path === handle.stagingDirectory));
+  assert.equal(await handle.cleanup(), true);
+  assert.deepEqual(await readdir(environment.destination), ['document.pdf']);
+});
+
+test('managed collection cannot skip empty staging admission or silently adopt preexisting files', async context => {
+  for (const admit of [false, true]) {
+    const environment = await fixture(context);
+    const handle = await environment.prepare(paper, { managedElectron: true });
+    await environment.save('document.pdf', paper, handle.stagingDirectory);
+    if (admit) assert.equal(await handle.admit(), false);
+    const receipt = await handle.collect();
+    assert.equal(receipt.status, 'not-admitted');
+    assert.equal(receipt.saved, false);
+    assert.equal(await handle.cleanup(), true);
+    assert.deepEqual(await readdir(environment.destination), []);
+  }
+});
+
+test('managed filenames use a safe suggestion with collision protection and no added naming fields', async context => {
+  const environment = await fixture(context, { renameEnabled: false, namingFields: ['title'] });
+  await mkdir(environment.destination);
+  await writeFile(join(environment.destination, '原始 Paper.pdf'), 'existing');
+  const handle = await environment.prepare(paper, { managedElectron: true, suggestedName: () => '原始 Paper.pdf' });
+  assert.equal(await handle.admit(), true);
+  await environment.save('document.pdf', paper, handle.stagingDirectory);
+  const receipt = await handle.collect();
+  assert.equal(receipt.filename, '原始 Paper (1).pdf');
+  assert.deepEqual(receipt.missingFields, []);
+  assert.equal(await readFile(join(environment.destination, '原始 Paper.pdf'), 'utf8'), 'existing');
+  assert.equal(await handle.cleanup(), true);
+});
+
+test('unsafe or absent native filename suggestions fall back to the fixed PDF basename', async context => {
+  for (const suggested of ['../escape.pdf', 'C:\\private.pdf', 'bad.exe', '.hidden.pdf', 'CON.pdf', {}, undefined]) {
+    const environment = await fixture(context);
+    const handle = await environment.prepare(paper, { managedElectron: true, suggestedName: () => suggested });
+    assert.equal(await handle.admit(), true);
+    await environment.save('document.pdf', paper, handle.stagingDirectory);
+    assert.equal((await handle.collect()).filename, 'document.pdf');
+    assert.equal(await handle.cleanup(), true);
+  }
+});
+
+test('managed renaming uses selected metadata while an empty selection keeps the safe suggestion', async context => {
+  for (const fields of [['title', 'year'], []]) {
+    const environment = await fixture(context, { renameEnabled: true, namingFields: fields });
+    const handle = await environment.prepare(paper, { managedElectron: true, suggestedName: () => 'download.pdf' });
+    assert.equal(await handle.admit(), true);
+    await environment.save('document.pdf', paper, handle.stagingDirectory);
+    assert.equal((await handle.collect()).filename, fields.length ? `${paper.title}_2026.pdf` : 'download.pdf');
+    assert.equal(await handle.cleanup(), true);
+  }
+});
+
+test('managed staging rejects unknown names and refuses to remove any neighboring content', async context => {
+  const environment = await fixture(context);
+  const handle = await environment.prepare(paper, { managedElectron: true });
+  assert.equal(await handle.admit(), true);
+  const bytes = await environment.save('document.pdf', paper, handle.stagingDirectory);
+  await writeFile(join(handle.stagingDirectory, 'unrelated.txt'), 'foreign');
+  assert.equal((await handle.collect()).status, 'unexpected-staging');
+  assert.equal(await handle.cleanup(), false);
+  assert.equal(handle.receipt.cleanupRequired, true);
+  assert.deepEqual(await readFile(join(handle.stagingDirectory, 'document.pdf')), bytes);
+  assert.equal(await readFile(join(handle.stagingDirectory, 'unrelated.txt'), 'utf8'), 'foreign');
+});
+
+test('managed temporary files are collected only after disappearance and can be cleaned after cancellation', async context => {
+  for (const complete of [true, false]) {
+    const environment = await fixture(context);
+    const handle = await environment.prepare(paper, { managedElectron: true });
+    assert.equal(await handle.admit(), true);
+    await environment.save('document.pdf.crdownload', paper, handle.stagingDirectory);
+    if (complete) {
+      environment.state.waitHook = async clock => {
+        if (clock === 400) await rename(join(handle.stagingDirectory, 'document.pdf.crdownload'), join(handle.stagingDirectory, 'document.pdf'));
+      };
+      assert.equal((await handle.collect()).status, 'saved');
+    } else handle.cancel();
+    assert.equal(await handle.cleanup(), true);
+    assert.equal((await readdir(environment.destination)).some(name => name.startsWith('.academic-electron-')), false);
+  }
+});
+
+test('managed mismatched or invalid PDFs never become saved files', async context => {
+  for (const content of ['invalid', 'contradictory']) {
+    const environment = await fixture(context);
+    const handle = await environment.prepare(paper, { managedElectron: true });
+    assert.equal(await handle.admit(), true);
+    if (content === 'invalid') await writeFile(join(handle.stagingDirectory, 'document.pdf'), '%PDF-1.7\ninvalid synthetic bytes');
+    else await environment.save('document.pdf', { ...paper, doi: '10.1234/another-paper' }, handle.stagingDirectory);
+    const receipt = await handle.collect();
+    assert.equal(receipt.status, 'not-saved');
+    assert.equal(receipt.saved, false);
+    assert.equal(await handle.cleanup(), true);
+    assert.deepEqual(await readdir(environment.destination), []);
+  }
+});
+
+test('managed cleanup refuses hardlinks and preserves the original file', async context => {
+  const environment = await fixture(context);
+  const handle = await environment.prepare(paper, { managedElectron: true });
+  assert.equal(await handle.admit(), true);
+  const bytes = await environment.save('owned-original.pdf', paper, environment.workspace);
+  await link(join(environment.workspace, 'owned-original.pdf'), join(handle.stagingDirectory, 'document.pdf'));
+  assert.equal((await handle.collect()).status, 'unsafe-staging');
+  assert.equal(await handle.cleanup(), false);
+  assert.deepEqual(await readFile(join(environment.workspace, 'owned-original.pdf')), bytes);
+  assert.equal((await lstat(join(handle.stagingDirectory, 'document.pdf'))).nlink, 2);
+});
+
+test('managed cleanup does not unlink a replacement for the observed native document', async context => {
+  const environment = await fixture(context);
+  const handle = await environment.prepare(paper, { managedElectron: true });
+  assert.equal(await handle.admit(), true);
+  await environment.save('document.pdf', paper, handle.stagingDirectory);
+  assert.equal((await handle.collect()).status, 'saved');
+  await rename(join(handle.stagingDirectory, 'document.pdf'), join(environment.workspace, 'native-original.pdf'));
+  await writeFile(join(handle.stagingDirectory, 'document.pdf'), 'foreign replacement');
+  assert.equal(await handle.cleanup(), false);
+  assert.equal(await readFile(join(handle.stagingDirectory, 'document.pdf'), 'utf8'), 'foreign replacement');
+  assert.ok((await lstat(join(environment.workspace, 'native-original.pdf'))).isFile());
+});
+
+test('managed admission and cleanup reject changed permission, task, service and workspace identities', async context => {
+  for (const kind of ['policy', 'task', 'session', 'context', 'signal', 'filesystem', 'workspace', 'disposed']) {
+    const environment = await fixture(context);
+    const handle = await environment.prepare(paper, { managedElectron: true });
+    if (kind === 'policy') environment.state.mode = 'read-only';
+    if (kind === 'task') { environment.exec.agent.id = 'changed'; environment.exec.agent.session.id = 'changed'; environment.state.policyId = 'changed'; }
+    if (kind === 'session') environment.exec.agent.session = { id: environment.exec.agent.id };
+    if (kind === 'context') environment.exec.agent.ctx = { ...environment.exec.agent.ctx };
+    if (kind === 'signal') environment.exec.signal = new AbortController().signal;
+    if (kind === 'filesystem') environment.services.fs = { ...environment.services.fs };
+    if (kind === 'workspace') environment.state.cwd = environment.staging;
+    if (kind === 'disposed') environment.state.active = false;
+    assert.equal(await handle.admit(), false, kind);
+    assert.equal(await handle.cleanup(), false, kind);
+    assert.ok((await lstat(handle.stagingDirectory)).isDirectory(), kind);
+  }
+});
+
+test('replacing the managed staging directory or its parent never authorizes another inode', async context => {
+  for (const parent of [false, true]) {
+    const environment = await fixture(context);
+    const handle = await environment.prepare(paper, { managedElectron: true });
+    const selected = parent ? environment.destination : handle.stagingDirectory;
+    await rename(selected, `${selected}.owned`);
+    await mkdir(selected);
+    if (parent) await mkdir(handle.stagingDirectory);
+    await writeFile(join(handle.stagingDirectory, 'foreign.txt'), 'foreign');
+    assert.equal(await handle.admit(), false);
+    assert.equal(await handle.cleanup(), false);
+    assert.equal(await readFile(join(handle.stagingDirectory, 'foreign.txt'), 'utf8'), 'foreign');
+  }
+});
+
+test('a managed directory replaced by a symlink is neither read nor removed', async context => {
+  const environment = await fixture(context);
+  const handle = await environment.prepare(paper, { managedElectron: true });
+  await rename(handle.stagingDirectory, `${handle.stagingDirectory}.owned`);
+  await symlink(environment.staging, handle.stagingDirectory, process.platform === 'win32' ? 'junction' : 'dir');
+  environment.junctions.push(handle.stagingDirectory);
+  await environment.save('document.pdf');
+  assert.equal(await handle.admit(), false);
+  assert.equal(await handle.cleanup(), false);
+  assert.equal(await realpath(handle.stagingDirectory), await realpath(environment.staging));
+  assert.deepEqual(await readdir(environment.staging), ['document.pdf']);
+});
+
+test('managed prepare failure reclaims only its verified empty private directory', async context => {
+  const environment = await fixture(context);
+  const original = environment.services.fs.listDir;
+  let failed = false;
+  environment.services.fs.listDir = async (...args) => {
+    if (!failed) { failed = true; throw new Error('synthetic one-shot list failure'); }
+    return original(...args);
+  };
+  const handle = await environment.prepare(paper, { managedElectron: true });
+  assert.equal(handle.ready, false);
+  assert.equal(handle.receipt.saved, false);
+  assert.equal(handle.receipt.cleanupRequired, undefined);
+  assert.deepEqual(await readdir(environment.destination), []);
+  assert.equal(await handle.cleanup(), true);
+});
+
+test('permission revoked after private staging creation leaves it untouched for manual cleanup', async context => {
+  const environment = await fixture(context);
+  const original = environment.services.fs.listDir;
+  environment.services.fs.listDir = async (...args) => {
+    const entries = await original(...args);
+    environment.state.mode = 'read-only';
+    return entries;
+  };
+  const handle = await environment.prepare(paper, { managedElectron: true });
+  assert.equal(handle.ready, false);
+  assert.equal(handle.receipt.cleanupRequired, true);
+  assert.ok((await lstat(handle.stagingDirectory)).isDirectory());
+  assert.equal(await handle.cleanup(), false);
+});
+
+test('managed collection and cleanup preserve scoped filesystem refusals without fallback', async context => {
+  const environment = await fixture(context);
+  const handle = await environment.prepare(paper, { managedElectron: true });
+  assert.equal(await handle.admit(), true);
+  const bytes = await environment.save('document.pdf', paper, handle.stagingDirectory);
+  environment.services.fs.readBytes = async () => { throw new Error('synthetic binary denial'); };
+  assert.equal((await handle.collect()).status, 'collection-unavailable');
+  environment.services.fs.listDir = async () => { throw new Error('synthetic listing denial'); };
+  assert.equal(await handle.cleanup(), false);
+  assert.deepEqual(await readFile(join(handle.stagingDirectory, 'document.pdf')), bytes);
+  assert.equal((await readdir(environment.destination)).filter(name => /\.pdf$/i.test(name)).length, 0);
+});
+
+test('managed preparations serialize the shared destination and cleanup is idempotent', async context => {
+  const environment = await fixture(context);
+  const first = await environment.prepare(paper, { managedElectron: true });
+  const second = await environment.prepare(paper, { managedElectron: true });
+  assert.equal(second.receipt.status, 'busy');
+  assert.equal(second.stagingDirectory, undefined);
+  assert.equal(await first.admit(), true);
+  await environment.save('document.pdf', paper, first.stagingDirectory);
+  const collecting = first.collect();
+  const cleaning = first.cleanup();
+  assert.equal(first.cleanup(), cleaning);
+  assert.equal(await cleaning, true);
+  assert.equal((await collecting).saved, false);
+  const third = await environment.prepare(paper, { managedElectron: true });
+  assert.equal(third.ready, true);
+  assert.notEqual(third.stagingDirectory, first.stagingDirectory);
+  assert.equal(await third.cleanup(), true);
+});
+
+test('managed lifetime permits native waiting but refuses late admission after its fixed deadline', async context => {
+  for (const elapsed of [12_001, 30_001]) {
+    const environment = await fixture(context);
+    const handle = await environment.prepare(paper, { managedElectron: true });
+    environment.advance(elapsed);
+    assert.equal(await handle.admit(), elapsed < 30_000);
+    if (elapsed < 30_000) {
+      await environment.save('document.pdf', paper, handle.stagingDirectory);
+      assert.equal((await handle.collect()).status, 'saved');
+    }
+    assert.equal(await handle.cleanup(), true);
+  }
+});
+
+test('managed read-only preparation creates no destination or private transaction directory', async context => {
+  const environment = await fixture(context);
+  environment.state.mode = 'read-only';
+  const handle = await environment.prepare(paper, { managedElectron: true });
+  assert.equal(handle.ready, false);
+  assert.equal(handle.receipt.status, 'policy-denied');
+  assert.equal(handle.stagingDirectory, undefined);
+  assert.equal(await handle.admit(), false);
+  assert.equal(await handle.cleanup(), true);
+  assert.deepEqual(await readdir(environment.workspace), []);
 });

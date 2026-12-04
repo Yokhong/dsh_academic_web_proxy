@@ -1,5 +1,5 @@
 import { constants } from 'node:fs';
-import { lstat, realpath, mkdir, open, link, unlink } from 'node:fs/promises';
+import { lstat, realpath, mkdir, open, link, unlink, rmdir } from 'node:fs/promises';
 import { isAbsolute, join, parse, relative, resolve, sep } from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
 import { performance } from 'node:perf_hooks';
@@ -59,12 +59,23 @@ function taskServices(exec) {
 
 export async function prepareWorkspaceDownload(ctx, exec, settings, metadata, options = {}) {
   void ctx;
-  let receipt = { status: 'unavailable', saved: false, method: 'local-observation', nativeDownloadConfirmed: false };
+  const managed = options.managedElectron === true;
+  const lifetimeMs = managed ? 30_000 : LIMITS.lifetimeMs;
+  let receipt = { status: 'unavailable', saved: false, method: managed ? 'managed-staging' : 'local-observation', nativeDownloadConfirmed: false };
   let ready = false;
   let collection;
   let timer;
   let cancelled = false;
   let expired = false;
+  let stagingDirectory;
+  let stagingIdentity;
+  let stagingRemoved = false;
+  let cleanupManaged;
+  let cleanupPromise;
+  let cleanupRequested = false;
+  let cleanupSignal;
+  let admitted = false;
+  const managedFiles = new Map();
   const controller = new AbortController();
   const acquired = [];
   const owner = Symbol('workspace-download');
@@ -86,6 +97,19 @@ export async function prepareWorkspaceDownload(ctx, exec, settings, metadata, op
   };
   const handle = { get ready() { return ready; }, get receipt() { return { ...receipt }; }, cancel,
     collect: () => collection ?? Promise.resolve({ ...receipt }) };
+  if (managed) {
+    Object.defineProperty(handle, 'stagingDirectory', { get: () => stagingDirectory });
+    handle.admit = async () => false;
+    handle.cleanup = () => cleanupPromise ??= (async () => {
+      cleanupRequested = true;
+      cancel();
+      await collection;
+      if (!stagingDirectory) return true;
+      const cleaned = await cleanupManaged?.() === true;
+      if (!cleaned) finish(receipt.status, { cleanupRequired: true });
+      return cleaned;
+    })();
+  }
   try {
     if (settings?.enabled !== true || settings.autoDownloadEnabled === false) failure('disabled');
     const folder = normalizeAutoDownloadFolder(settings?.autoDownloadFolder ?? 'download_reference');
@@ -95,21 +119,24 @@ export async function prepareWorkspaceDownload(ctx, exec, settings, metadata, op
     if (!matchPaper(paper, [paper])) failure('insufficient-metadata');
     const services = taskServices(exec);
     const { agent, session, scope, directory, policy, filesystem } = services;
+    const agentId = agent.id;
+    const taskSignal = exec.signal;
     const signal = AbortSignal.any([exec.signal, controller.signal]);
     timer = setTimeout(() => {
       expired = true;
       controller.abort();
       if (!collection) { finish('expired'); release(); }
-    }, Math.max(1, LIMITS.lifetimeMs - (now() - started)));
+    }, Math.max(1, lifetimeMs - (now() - started)));
     timer.unref?.();
     let workspace;
     let policyKey;
     const check = (cleanup = false) => {
-      if (!cleanup && (cancelled || exec.signal.aborted || options.isCurrent && options.isCurrent() !== true)) failure('cancelled');
-      if (!cleanup && (expired || now() - started >= LIMITS.lifetimeMs)) failure('expired');
+      if (!cleanup && (cancelled || cleanupRequested || exec.signal.aborted || options.isCurrent && options.isCurrent() !== true)) failure('cancelled');
+      if (!cleanup && (expired || now() - started >= lifetimeMs)) failure('expired');
       if (!cleanup) signal.throwIfAborted();
+      else cleanupSignal?.throwIfAborted();
       scope.fiber.assertActive();
-      if (exec.agent !== agent || agent.session !== session || agent.id !== session.id
+      if (exec.agent !== agent || agent.session !== session || agent.id !== agentId || session.id !== agentId || agent.ctx !== scope || exec.signal !== taskSignal
           || scope.get('workingDirectory') !== directory || scope.get('sandboxPolicy') !== policy
           || scope.get('fs') !== filesystem) failure('task-changed');
       if (workspace !== undefined && directory.get(session) !== workspace) failure('workspace-changed');
@@ -124,10 +151,10 @@ export async function prepareWorkspaceDownload(ctx, exec, settings, metadata, op
     if (!localPath(workspace) || resolve(workspace) !== workspace) failure('workspace-unavailable');
     const destination = resolve(workspace, ...folder.split('/'));
     if (!within(workspace, destination) || workspace === destination) failure('unsafe-path');
-    const sourceSetting = settings?.downloadDirectory ?? '';
+    const sourceSetting = managed ? '' : settings?.downloadDirectory ?? '';
     if (typeof sourceSetting !== 'string' || sourceSetting && !localPath(sourceSetting)) failure('unsafe-source');
-    const source = sourceSetting ? resolve(sourceSetting) : destination;
-    const directories = [...new Set([destination, source])];
+    let source = sourceSetting ? resolve(sourceSetting) : destination;
+    const directories = managed ? [] : [...new Set([destination, source])];
     const policySnapshot = policy.resolve({ session });
     if (!['workspace-write', 'danger-full-access'].includes(policySnapshot?.mode)) failure('policy-denied');
     if (policySnapshot.sessionId !== session.id || !localPath(policySnapshot.workspaceRoot)) failure('policy-unavailable');
@@ -135,14 +162,14 @@ export async function prepareWorkspaceDownload(ctx, exec, settings, metadata, op
     const mapped = async (path, cleanup = false) => {
       check(cleanup);
       if (filesystem.processPathFromHostPath(path) !== path) failure('nonlocal-filesystem');
-      const target = await filesystem.resolve(path, { cwd: workspace, ...(cleanup ? {} : { signal }) });
+      const target = await filesystem.resolve(path, { cwd: workspace, ...(cleanup ? { signal: cleanupSignal } : { signal }) });
       check(cleanup);
       if (filesystem.processPath(target) !== path) failure('unsafe-path');
       return target;
     };
-    const entriesOf = async path => {
-      const entries = await filesystem.listDir(await mapped(path), signal);
-      check();
+    const entriesOf = async (path, cleanup = false) => {
+      const entries = await filesystem.listDir(await mapped(path, cleanup), cleanup ? cleanupSignal ?? new AbortController().signal : signal);
+      check(cleanup);
       if (!Array.isArray(entries) || entries.length > LIMITS.entries) failure('directory-too-large');
       if (entries.some(entry => typeof entry?.name !== 'string' || !entry.name || entry.name === '.'
           || entry.name === '..' || /[\\/\u0000]/u.test(entry.name))) failure('unsafe-path');
@@ -179,8 +206,9 @@ export async function prepareWorkspaceDownload(ctx, exec, settings, metadata, op
     await authorize();
     await inspectDirectory(workspace, pinned);
     if (source !== destination) { await mapped(source); await inspectDirectory(source, pinned); }
-    for (const path of directories) if (leases.has(leaseKey(path))) failure('busy');
-    for (const path of directories) { leases.set(leaseKey(path), owner); acquired.push(leaseKey(path)); }
+    const leaseDirectories = managed ? [destination] : directories;
+    for (const path of leaseDirectories) if (leases.has(leaseKey(path))) failure('busy');
+    for (const path of leaseDirectories) { leases.set(leaseKey(path), owner); acquired.push(leaseKey(path)); }
     let current = workspace;
     for (const part of folder.split('/')) {
       current = join(current, part);
@@ -189,6 +217,67 @@ export async function prepareWorkspaceDownload(ctx, exec, settings, metadata, op
       catch (error) { if (error?.code !== 'EEXIST') throw error; }
       await inspectDirectory(current, pinned);
       check();
+    }
+    if (managed) {
+      cleanupManaged = async () => {
+        if (stagingRemoved) return true;
+        if (!stagingIdentity) return false;
+        cleanupSignal ??= AbortSignal.timeout(5000);
+        try {
+          await guard(true);
+          const directoryStat = await lstat(stagingDirectory, { bigint: true });
+          if (!directoryStat.isDirectory() || directoryStat.isSymbolicLink() || inode(directoryStat) !== stagingIdentity) return false;
+          const entries = await entriesOf(stagingDirectory, true);
+          if (entries.some(entry => !['document.pdf', 'document.pdf.crdownload'].includes(entry.name))) return false;
+          const known = [];
+          for (const entry of entries) {
+            const path = join(stagingDirectory, entry.name);
+            const stat = await lstat(path, { bigint: true });
+            if (!regular(stat) || stat.size > BigInt(LIMITS.maxBytes) || resolve(await realpath(path)) !== path) return false;
+            if (managedFiles.has(entry.name) && managedFiles.get(entry.name) !== inode(stat)) return false;
+            managedFiles.set(entry.name, inode(stat));
+            known.push({ path, fingerprint: signature(stat) });
+          }
+          await guard(true);
+          for (const entry of known) {
+            await guard(true);
+            const stat = await lstat(entry.path, { bigint: true });
+            if (!regular(stat) || signature(stat) !== entry.fingerprint || resolve(await realpath(entry.path)) !== entry.path) return false;
+            check(true);
+            await unlink(entry.path);
+          }
+          if ((await entriesOf(stagingDirectory, true)).length) return false;
+          await guard(true);
+          check(true);
+          await rmdir(stagingDirectory);
+          stagingRemoved = true;
+          return true;
+        } catch { return false; }
+      };
+      const proposedDirectory = join(destination, `.academic-electron-${randomUUID()}`);
+      await mapped(proposedDirectory);
+      await guard();
+      await mkdir(proposedDirectory, { mode: 0o700 });
+      stagingDirectory = proposedDirectory;
+      const created = await lstat(stagingDirectory, { bigint: true });
+      if (!created.isDirectory() || created.isSymbolicLink()) failure('unsafe-path');
+      stagingIdentity = inode(created);
+      await inspectDirectory(stagingDirectory, pinned);
+      source = stagingDirectory;
+      directories.push(source);
+      leases.set(leaseKey(source), owner);
+      acquired.push(leaseKey(source));
+      handle.admit = async () => {
+        admitted = false;
+        if (!ready || collection || cleanupRequested) return false;
+        try {
+          await guard();
+          if ((await entriesOf(stagingDirectory)).length) return false;
+          await guard();
+          admitted = true;
+          return true;
+        } catch { return false; }
+      };
     }
     const baselines = new Map();
     const baselineInodes = new Set();
@@ -207,7 +296,7 @@ export async function prepareWorkspaceDownload(ctx, exec, settings, metadata, op
       baselines.set(path, names);
     }
     await guard();
-    receipt = { ...receipt, status: 'prepared', destinationDirectory: folder, sourceMode: source === destination ? 'workspace' : 'configured-directory' };
+    receipt = { ...receipt, status: 'prepared', destinationDirectory: folder, sourceMode: managed ? 'managed-electron' : source === destination ? 'workspace' : 'configured-directory' };
     ready = true;
     const observed = new Map();
     const rejected = new Set();
@@ -219,8 +308,15 @@ export async function prepareWorkspaceDownload(ctx, exec, settings, metadata, op
       let totalBytes = 0n;
       for (const path of directories) {
         const entries = await entriesOf(path);
+        if (managed && entries.some(entry => !['document.pdf', 'document.pdf.crdownload'].includes(entry.name))) failure('unexpected-staging');
         const names = new Set(entries.map(entry => entry.name));
         for (const entry of entries) {
+          if (managed) {
+            const stat = await lstat(join(path, entry.name), { bigint: true });
+            if (!regular(stat) || stat.size > BigInt(LIMITS.maxBytes)) failure('unsafe-staging');
+            if (managedFiles.has(entry.name) && managedFiles.get(entry.name) !== inode(stat)) failure('file-changed');
+            managedFiles.set(entry.name, inode(stat));
+          }
           if (baselines.get(path).has(entry.name) || entry.name.startsWith('.')) continue;
           if (temporaryTarget(entry.name)) { unsettled = true; observation.push([path, entry.name, 'temporary']); continue; }
           if (!/\.pdf$/i.test(entry.name) || !safeName(entry.name)) continue;
@@ -268,11 +364,17 @@ export async function prepareWorkspaceDownload(ctx, exec, settings, metadata, op
         if (signature(await sourceHandle.stat({ bigint: true })) !== candidate.fingerprint) failure('file-changed');
         await unchanged(candidate);
         if ((await observe()).signature !== observation.signature) failure('files-changed');
-        const naming = settings.renameEnabled ? buildPaperFilename(paper, settings.namingFields) : { filename: candidate.name, missingFields: [] };
-        if (!naming.filename && safeName(candidate.name)) naming.filename = candidate.name;
+        let originalName = candidate.name;
+        if (managed && typeof options.suggestedName === 'function') {
+          let suggested;
+          try { suggested = options.suggestedName(); } catch {}
+          if (typeof suggested === 'string' && /\.pdf$/i.test(suggested) && safeName(suggested)) originalName = suggested.normalize('NFC');
+        }
+        const naming = settings.renameEnabled ? buildPaperFilename(paper, settings.namingFields) : { filename: originalName, missingFields: [] };
+        if (!naming.filename && safeName(originalName)) naming.filename = originalName;
         if (!naming.filename || !safeName(naming.filename)) failure('missing-filename');
         const sha256 = createHash('sha256').update(bytes).digest('hex');
-        const details = { saved: true, bytes: bytes.length, sha256, identityVerified: true, originalPreserved: true, missingFields: naming.missingFields };
+        const details = { saved: true, bytes: bytes.length, sha256, identityVerified: true, originalPreserved: !managed, missingFields: naming.missingFields };
         if (join(destination, naming.filename) === candidate.path) {
           await unchanged(candidate);
           return finish('saved', { ...details, filename: naming.filename, relativePath: `${folder}/${naming.filename}`, disposition: 'already-in-workspace' });
@@ -350,6 +452,7 @@ export async function prepareWorkspaceDownload(ctx, exec, settings, metadata, op
       if (!ready) return Promise.resolve({ ...receipt });
       collection = (async () => {
         try {
+          if (managed && !admitted) failure('not-admitted');
           for (;;) {
             const observation = await observe();
             const matches = [];
@@ -374,7 +477,7 @@ export async function prepareWorkspaceDownload(ctx, exec, settings, metadata, op
             }
             if (matches.length > 1) failure('ambiguous');
             if (matches.length === 1 && !unsettled) return await copy(matches[0], observation);
-            if (now() - started + LIMITS.intervalMs >= LIMITS.lifetimeMs) return finish('not-saved', { reason: 'No unique new stable matching PDF was observed; a viewer alone is not a saved file.' });
+             if (now() - started + LIMITS.intervalMs >= lifetimeMs) return finish('not-saved', { reason: 'No unique new stable matching PDF was observed; a viewer alone is not a saved file.' });
             await wait(LIMITS.intervalMs, signal);
             check();
           }
@@ -386,6 +489,7 @@ export async function prepareWorkspaceDownload(ctx, exec, settings, metadata, op
     };
   } catch (error) {
     finish(exec?.signal?.aborted ? 'cancelled' : error.status ?? 'unavailable');
+    if (managed && stagingDirectory && await cleanupManaged?.() !== true) finish(receipt.status, { cleanupRequired: true });
     release();
   }
   return handle;

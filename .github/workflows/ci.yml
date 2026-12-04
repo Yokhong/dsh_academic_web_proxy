@@ -1,5 +1,14 @@
 name: Check package
-on: [push, pull_request, workflow_dispatch]
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      window_check:
+        description: 'Run the offline blank-window IPC check on Windows (not a visual or website test)'
+        required: false
+        default: false
+        type: boolean
 jobs:
   check:
     strategy:
@@ -18,3 +27,7 @@ jobs:
       - run: npm run check
       - run: npm test
       - run: npm pack --ignore-scripts --dry-run
+      - name: Explicit Windows blank-window check
+        if: github.event_name == 'workflow_dispatch' && inputs.window_check && runner.os == 'Windows' && matrix.node == 24
+        timeout-minutes: 4
+        run: npm run check:window

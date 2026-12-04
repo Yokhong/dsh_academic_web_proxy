@@ -1,46 +1,48 @@
-# Upgrade to the first-party implementation / 升级至自有浏览器实现
+# Upgrade and rollback / 升级与回退
 
 [中文](../README.md) · [English](../README.en.md) · [Compatibility](COMPATIBILITY.md) · [Privacy](PRIVACY.md)
 
-## Before installing / 安装前
+## A separate implementation / 独立变体
 
-Privately back up the intended profile's plugin settings and retain the matching prior package. Install only a reviewed archive through the host's normal plugin management flow. This guide does not install anything, authorize a remote publication, or claim that this source is npm `latest`.
+This Electron-only source keeps local package version `0.3.0`. It does not replace previously delivered directories, the existing GitHub `v0.3.0` tag or published npm bytes. Use a separately approved installation of the reviewed artifact. Do not install two implementations of these same four tools into one profile.
 
-升级前私下备份设置并保留对应旧包。此实现不要求安装、启用或补丁修改第三方 DSH 浏览器插件，也不自动卸载你为其他用途安装的插件。不要覆盖此前已经交付的归档或移动已有发布标签。
+本变体独立保存；旧版文件和远端发行内容不改动。替换当前安装属于另一次明确操作，不因文档生成而自动发生。正式远端分发必须选择未使用的版本/标签，不能覆盖既有版本。
 
-## Settings remain version 1 / 配置封套仍为版本 1
+## Settings preserved / 保留的设置
 
-The envelope remains `{ version: 1, revision, settings }`; `version` is not the package version. Valid 0.1/0.2 proxy rules, hostname lists, language, source directory, rename switch and selected filename fields remain intact. Loading fills missing defaults in memory without rewriting the original file. A later valid save persists them with revision checks.
+The version-1 settings envelope and revision checks remain. Loading old data fills missing preferences in memory without rewriting the file. A successful later save writes the normalized settings. Older clients omitting new preferences do not reset the already saved values; stale revisions are rejected rather than silently replacing newer changes.
 
-旧配置仍有效；加载不静默重写。旧客户端省略的新偏好应保留已保存值，过期 revision 不得覆盖他人修改。损坏或缺少 settings 对象不等于“重置为默认值”。保留备份后再处理损坏文件。
+旧机构主机、登录/已代理 URL 模板、启用状态、界面语言、命名开关与字段、旧下载目录都保留。新载体固定为内置 Electron：历史 `browserTarget` 值迁移为 `electron`，不触发旧浏览器或旧配对流程。
 
-| Preference / 偏好 | Missing-field default / 缺失时默认 | Review after upgrade / 升级后确认 |
-| --- | --- | --- |
-| `browserTarget` | `dsh` | Manual plugin view, not an inherited third-party browser connection / 手动面板，不继承旧浏览器连接 |
-| `autoDownloadEnabled` | `true` | Conditional only; manual DSH surfaces cannot automate / 仅满足条件时尝试，手动视图不自动下载 |
-| `autoDownloadFolder` | `download_reference` | Relative to the current task workspace / 相对当前任务工作区 |
-| `allowSkipBlockedPage` | `false` | No abandon option by default / 默认不提供放弃选项 |
+| Preference / 偏好 | Default or migration / 默认与迁移 |
+| --- | --- |
+| `browserTarget` | Fixed to `electron`; not a selectable browser / 固定内置 Electron |
+| `autoDownloadEnabled` | `true` when absent / 缺省开启 |
+| `autoDownloadFolder` | `download_reference`, relative to the current task workspace / 当前任务工作区相对目录 |
+| `allowSkipBlockedPage` | `false` when absent / 缺省关闭放弃选项 |
+| `renameEnabled`, `namingFields` | Preserve existing values / 保留旧值 |
+| `downloadDirectory` | Preserve the old independent renaming source; not managed-download staging / 保留旧改名来源，不作受管暂存 |
 
-Missing 0.1 language/naming preferences retain the original defaults: `zh-CN`, renaming off, `title/year/platform`, and an empty `downloadDirectory`. Existing values, including an empty field selection, are not replaced.
+## What changes in use / 使用变化
 
-## Reauthorize the chosen surface / 重新授权选定载体
+- Only Windows x64 is supported by this bundle. The official Electron 45.6.1 runtime is supplied with it; no global Electron installation, extension, pairing code or third-party DSH browser plugin is needed.
+- 只有明确的 `academic_proxy_open` 请求可以创建任务窗口；状态查询、检查和下载不会启动。窗口关闭或启动失败后，该任务不重开或换浏览器，须由用户发起新任务。
+- Each task uses an isolated browser context. Existing personal-browser cookies, saved passwords and institutional sessions are not imported. A new window may therefore need the human to log in again.
+- 登录或验证必须在原任务窗口由本人完成。若工具仍报告等待人工，再使用 `academic_proxy_check({ resume: true })` 请求正式确认；确认不重放先前的导航或点击。
+- Managed collection no longer searches a configured external folder. It uses the current click's native download completion and private task-authorized staging, then validates the PDF before producing a workspace receipt.
+- `downloadDirectory` 只服务旧版可选独立重命名监测，不改变 Electron 的下载流程。原文件夹为空不阻止新的受管保存。
 
-1. Review the saved proxy rules, selected surface and automatic-download preference. Do not infer a successful migration from a visible settings card alone.
-2. For DSH manual views, create a request with `academic_proxy_open` and open it through the plugin's human UI. The sidebar requires the official slot; webpage framing may be refused.
-3. For Edge/Chrome, load the bundled extension in the intended existing profile, authorize the intended current tab and pair its controller. For Electron, personally launch the bundled application and pair its control window. Follow [Usage](GUIDE.md); no arbitrary browser or substitute profile is launched automatically.
-4. Issue a fresh academic request after pairing. Pairing is not navigation and does not replay the earlier request. Existing session cookies stay under the chosen browser's control; the plugin does not import, copy or expose them.
+An initial human handoff can already complete confirmation. Do not request another resume after the hold has cleared. Skip, cancellation, timeout or a changed window never counts as verification success. If enabled, abandonment is a separate explicit human decision to end the whole operation, not a recommended workaround.
 
-需重新确认载体和当前标签授权。旧工具名字、旧配对、旧 profile 状态或旧测试通过，都不能替代当前任务的同意与能力检查。跨源跳转失去授权时由人重新操作；不自动扩大权限。
+## Before switching / 切换前
 
-## Behavior changes / 行为变化
-
-- Only an explicitly requested, identified article and its confirmed visible primary-PDF control are eligible. Even a supplied selector is not permission to click arbitrary links. 打开可传 `autoDownload: false` 单次只浏览，`true` 不覆盖全局关闭。
-- On login or CAPTCHA, stop in the original tab. A real human confirmation and same-tab ready check are required; use `resume: true` only while still held. There is no automatic replay. 跳过、取消、超时不是成功；放弃仅在允许提供时由人明确选择。
-- `downloadDirectory` is an optional explicit absolute staging source, not the destination. Empty observes only the workspace destination. `autoDownloadFolder` never changes a browser's global download setting. 需要另存为时由人选择；插件不搜索默认 Downloads 或桌面。
-- Saving still requires a verified new-file receipt, not a click, viewer or pairing success. Workspace collection preserves the source; legacy in-place renaming is a separate optional function. 二者不应混同。
+1. Privately back up the current settings and identify the exact old artifact for rollback. Do not attach settings, credentials or real papers to a public issue.
+2. Check the new artifact's hashes, Windows x64 requirement, bundled runtime licenses and final validation record.
+3. Install only after explicit approval; confirm proxy rules and naming preferences in Settings before opening a page.
+4. Use an authorized test page first. Preserve any unresolved live-test limitation rather than treating offline tests as acceptance.
 
 ## Rollback / 回退
 
-Stop the plugin through the host and disconnect its controllers before rollback. Retain the current settings privately, reinstall the intended prior package, and restore that version's matching backup. Older validators may reject newly saved fields even though the envelope stays version 1. Do not delete the only configuration copy to hide an error.
+Close the task-owned window and stop outstanding operations before a separately approved rollback. Restore the original artifact and, when required, the matching private settings backup. Very old versions may reject newer fields; do not repeatedly rewrite the file to make an old version accept it.
 
-回退不会撤销已复制文件、已完成改名、浏览器登录状态或宿主日志；关闭设置也不等于清除这些数据。重新启用旧版浏览器能力需要单独核对，不能复用本实现的配对授权。
+已保存的论文、已经发生的文件重命名和浏览器内人工操作不会因回退自动撤销。不要批量移动或删除文件作为升级清理。安全保存失败后的暂存残留应按明确提示和当前文件权限处理。

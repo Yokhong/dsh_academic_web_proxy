@@ -1,19 +1,19 @@
-# Releasing the first-party implementation / 发布自有浏览器实现
+# Release checklist / 发布检查表
 
 [中文](../README.md) · [English](../README.en.md) · [Validation](VALIDATION.md) · [Privacy](PRIVACY.md)
 
-This is a maintainer checklist, not authorization to publish. The source manifest version is not evidence that this version is absent from a registry or already released. Do not install into a live profile, log into an account, publish remotely, move a tag or replace an existing asset without separate approval.
+This checklist is not permission to install, publish or alter a remote repository. This separate local variant deliberately keeps package version `0.3.0`; that does not make the version reusable. Do not move the existing GitHub `v0.3.0` tag, replace its assets or try to overwrite an existing npm version.
 
-本文仅说明流程。本实现与此前交付的 0.3.0 包物理分开；不覆盖旧包、不沿用旧验证结果，也不声称自己是 npm `latest`。如果相同 npm 版本已发布，应先选用新的未发布版本并重新冻结全部产物，不尝试覆盖。
+正式分发前必须确认目标包名权限、已发布版本和标签。若 `0.3.0` 已存在，选择新的唯一版本/标签，统一修改 manifest、锁文件、检查和说明，再重新验证、打包与计算校验值。不能把当前本地变体冒充旧远端版本的同一内容。
 
-## 1. Freeze this source / 冻结本实现
+## 1. Freeze the complete source / 冻结完整源码
 
-- Confirm the manifest, lockfile, checks, documentation and intended version agree. The package must not require another DSH browser plugin or its patch.
-- Include the bundled `browser-kit` and `electron` application resources needed at runtime. Electron runtime binaries, personal profiles and credentials do not belong in the package.
-- Review exactly seven protocol operations, task/connection isolation, one-use pairing, manual DSH surfaces, human verification, and no replay after uncertainty. Keep source-level and live-test claims separate.
-- Confirm old configuration migration, new defaults, public tool names and optional naming behavior. Review Chinese and English steps against the actual UI labels.
+- Preserve only this Electron-only implementation, not files from older pairing or third-party-browser variants. Review task identity, private IPC, human holds, no automatic restart/replay and exact-click native download binding.
+- 保留完整运行时代码、公开测试、构建/校验脚本、锁文件、三语设置资源、文档及许可。完整 GitHub 源码与较小的运行时 npm 文件集合是不同产物；不要从缺少测试的解包 npm 目录重新构建。
+- Include all bundled runtime parts, the runtime manifest and official license/notices. Check every part is smaller than 25 MB, reconstructs the exact official archive and matches the frozen manifest. No first-run network download is part of this release.
+- 不包含个人档、Cookie、凭据、真实论文、机构模板、私有暂存目录、机器路径或未脱敏日志。示例与测试必须明显是合成数据；受限离线验收工作区不直接进入公开源码。
 
-在完整源码根运行并保留脱敏结果：
+From the complete source root, record actual results:
 
 ```sh
 npm ci --ignore-scripts
@@ -23,50 +23,51 @@ npm pack --dry-run --ignore-scripts
 npm pack --pack-destination .
 ```
 
-The final pack must run the package's normal prepack validation. Do not build from an extracted runtime-only tarball if its source checks/tests are absent. Record actual commands, host/SDK versions, counts and exclusions in [Validation](VALIDATION.md); a command appearing here is not a completed test.
+The final pack must pass its normal prepack checks. A command printed here is not a test result. Record the exact source, Node/SDK versions, commands, outcomes and exclusions in [Validation](VALIDATION.md), without borrowing another implementation's counts.
 
-## 2. Keep the new delivery separate / 使用独立交付目录
+## 2. Separate delivery roots / 独立交付目录
 
-The planned layout under the project parent is:
+The agreed layout relative to the project parent is:
 
 ```text
-native/                                  reviewed first-party source
-first-party/publish/dsh-academic-web-proxy/ clean GitHub source root
-first-party/dist/                        verified archives and reports
+electron-only/work/                          implementation workspace
+electron-only/verified-build/publish/dsh-academic-web-proxy/  clean source root for this revision
+electron-only/verified-build/dist/                          archives and reports for this revision
 ```
 
-这些是交付位置约定，不表示文件已经生成。原有 `work/`、`publish/`、`dist/` 和已交付归档保持不动。GitHub 应上传新 clean root 的内部内容，保留 `.github` 等隐藏文件，不带外层包装目录。
+Upload the clean source root's **contents**, including the hidden workflow directory. Do not upload the development directory, caches or diagnostic files. Earlier `electron-only/publish` and `electron-only/dist` are preserved as a different local build, not matching sources or archives for this revision.
 
-Before finalizing, inspect the actual tarball and source ZIP, compare their file bytes to the frozen source, and write checksums for the final archive bytes. Verify the extension manifest/resources and Electron relative imports are included. Do not attach private build or audit folders merely because they contain useful logs.
+源码内文档链接必须在上传根内自洽。不要链接到只有开发机存在的报告，或假设压缩包解开后旁边仍有交付目录。单独报告由交付清单标明；相对链接、归档成员和实际安装包都须复核。
 
-Exclude `node_modules`, caches, private artifacts, pairing codes/tickets, local settings, browser profiles, cookies, institution templates, signed document URLs, real papers and unredacted environment details. Test fixtures must be recognizably synthetic. A local artifact scan does not cover npm/GitHub metadata or old releases.
+Inspect the final source ZIP and npm tarball, verify file membership and bytes against the frozen source, and hash the final archive bytes. Verify the runtime parts, license files and Electron application resources really survive packing. A dry run's file list alone is insufficient.
 
-## 3. GitHub and Release / 仓库与发行页
+## 3. Repository and release / 仓库与发行
 
-1. Compare the clean source against the intended repository branch; preserve its `.git` and unrelated user changes. Do not upload the old dependency-based tree by mistake.
-2. Commit and push only with authorization. Run the configured checks on that exact commit; a green run from an earlier implementation is not acceptance.
-3. Create a new, unused release tag at the verified commit. State the first-party architecture, default manual DSH behavior, browser prerequisites, human pairing and unverified live cases in both languages.
-4. Attach only the final reviewed archives, checksums and redacted release evidence. Download the public assets and compare their bytes before using their URLs elsewhere.
+1. This candidate did not pass the observed Windows GUI launch check. Before a stable release, run `npm run check:window` on the intended interactive Windows x64 desktop and confirm the original task window appears; distinguish that from live institutional login and a verified PDF save. Compare the clean source with the intended branch, preserving Git metadata and unrelated user changes. Push only after explicit authorization.
+2. Check the exact new commit in the configured CI. Linux source/unit checks, if run, do not prove that this Windows-only browser starts there.
+3. Create an unused release tag at the verified commit. Never move `v0.3.0` or silently replace existing assets.
+4. 发布说明明确 Windows x64、离线随包 Electron、当前任务窗口、原生完成加文件校验回执，以及尚未进行的真实界面/机构流程验收。
+5. Attach only reviewed artifacts and redacted evidence. Download published assets and compare their bytes before using their URLs for another publication step.
 
-不要移动旧标签、偷偷替换同名旧附件，或把未测试的机构登录、扩展授权、Electron 保存窗口写成已验证。真实测试如果需要本人登录或验证码，必须由本人处理。
+No source review, simulated human answer or green CI proves institutional SSO, CAPTCHA handling or a real PDF save. Real login and verification must be performed by the human with separate authorization.
 
-## 4. npm / 注册表
+## 4. npm publication / npm 分发
 
-First verify package-name ownership, current published versions, manifest repository metadata and the intended dist-tag. The existing package name does not authorize reusing a published version. Login, 2FA and publication confirmation are human steps; do not expose their data to the model or public logs.
+Verify that the final version is unused and the publisher owns the package. Login, 2FA and publication confirmation remain human steps. Do not expose credentials or authorization URLs in public logs or chat.
 
-After the Release asset exists and its bytes match the reviewed tarball, use its actual public HTTPS URL. Do not construct a future URL or publish an unverified rebuilt archive. For example, with the actual URL assigned by the maintainer:
+After a reviewed Release tarball actually exists, use its verified public URL rather than a guessed future link or a machine-local source path. For example:
 
 ```powershell
-$releaseUrl = '<actual public HTTPS URL of the verified release .tgz>'
-npm publish $releaseUrl --dry-run --access public --tag latest --ignore-scripts
+$releaseUrl = '<actual public HTTPS URL of the verified new-version .tgz>'
+npm publish $releaseUrl --dry-run --access public --tag beta --ignore-scripts
 ```
 
-Only after explicit publication approval, publish the same URL without `--dry-run`. Verify the resulting version, dist-tag, repository, integrity and downloaded tarball bytes. A successful dry run is not publication. `--ignore-scripts` here is appropriate only because the exact archive's prepack validation was already completed before freezing it.
+Only with explicit approval, publish the exact same URL without `--dry-run`. Here `--ignore-scripts` is appropriate only after that archive's prepack checks were completed before freezing it. A successful dry run does not publish anything.
 
-使用公开附件 URL 可以避免把本机发布路径作为来源写入新包元数据，但仍须检查实际注册表结果。npm 账号/维护者邮箱等平台字段并不由包内是否填写作者邮箱决定；新版本也不会清除旧版元数据。
+随后核对版本、dist-tag、repository、integrity 和下载包字节。公开 URL 来源也不保证平台元数据完全匿名；npm 发布账号/维护者邮箱和历史版本信息属于另一个检查范围。新版本不会清除旧元数据。
 
 ## 5. Market and handoff / 市场与交付
 
-Check the current index and any existing submission before acting. If the repository is already listed, do not open a duplicate entry merely for an update. If a prior submission is still pending, update that submission as appropriate. Follow the current market rules rather than assuming a historical PR state or schema.
+Check the current catalog and any existing submission before changing them. Do not open a duplicate entry just for this variant or assert that an old PR is currently merged. Follow the current market rules and preserve the public repository link.
 
-The final handoff should identify the exact source commit, archive hashes, completed local/hosted checks, live cases actually performed, outstanding limitations and publication state. If nothing was published, say so. Do not present one implementation's counts as another implementation's results.
+最终交付应区分：完整可上传源码、安装包与运行时资源、公开可复现测试、受限离线验收证据、真实验收结果、远端发布状态。若未安装或发布，明确写未执行，不用预期行为代替结果。

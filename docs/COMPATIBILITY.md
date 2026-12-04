@@ -1,47 +1,43 @@
-# First-party compatibility / 自有浏览器兼容性
+# Compatibility / 兼容范围
 
-[中文](../README.md) · [English](../README.en.md) · [Usage](GUIDE.md) · [Validation](VALIDATION.md)
+[中文](../README.md) · [English](../README.en.md) · [Upgrade](UPGRADING.md) · [Validation](VALIDATION.md)
 
-## Dependencies / 依赖
+## Declared dependencies / 声明依赖
 
-The [manifest](../package.json) declares the following ranges. They are not a test matrix or a claim that every matching host/platform is verified. 声明范围不等于实机验收范围。
+The declarations below describe this source manifest, not a claim that every matching version has been tested. Runtime platform support is narrower than the DSH/Node package ranges.
 
 | Component / 组件 | Declaration / 声明 |
 | --- | --- |
+| Package / 本地包版本 | `dsh-academic-web-proxy` `0.3.0`, Electron-only local variant |
 | Node.js | `>=22.19` |
 | DSH | `>=0.2.0-rc.2 <0.3.0 \|\| 0.2.1-rc.2 \|\| 0.2.2-rc.5` |
-| `@deepseek-ai/dsh-tools`, `@deepseek-ai/dsh-system-prompt`, `@deepseek-ai/dsh-scope` | Same declared range as DSH / 同 DSH 声明范围 |
-| Cordis | `^4.0.4` |
-| PDF parser | `pdf-lib` `1.17.1` |
-| Third-party DSH browser plugin | Not required / 不需要 |
+| `@deepseek-ai/dsh-scope`, `@deepseek-ai/dsh-system-prompt`, `@deepseek-ai/dsh-tools` | `>=0.2.0-rc.2 <0.3.0 \|\| 0.2.1-rc.2 \|\| 0.2.2-rc.5` |
+| `@deepseek-ai/cordis` | `^4.0.4` |
+| PDF parsing / PDF 解析 | `pdf-lib` `1.17.1` |
+| Bundled runtime / 随包运行时 | Official Electron `45.6.1`, **Windows x64 only** |
 
-The bundle contains its own browser components. Installing a third-party DSH browser plugin or its patch is neither a prerequisite nor a recovery step. Electron still requires a suitable Electron runtime supplied and launched by the human; Edge/Chrome require the human to load the bundled extension in the intended existing profile. 组件随包提供，不表示系统已安装或已启动相应浏览器。
+Other OS/architecture combinations fail as unsupported. They do not search for a system Electron, install another runtime, switch browsers or use another user's profile. Do not infer macOS, Linux, Windows ARM64 or other Electron support from the upstream runtime's own release list.
 
-## Surface capabilities / 载体能力
+本实现不依赖第三方 DSH 浏览器插件，不调用 `browser_*` 或 `dsh_browser_*`，也不提供 DSH 侧栏/iframe、个人 Edge/Chrome 档或扩展回退。四个公开 `academic_proxy_*` 工具名保持不变，设置仍提供三语界面。
 
-| Selection / 选择 | What is available / 能力 | Boundary / 边界 |
-| --- | --- | --- |
-| `dsh` | Manual view in plugin Settings / 插件设置中的手动视图 | Sandboxed iframe; no cross-origin DOM, inspection or automated click / 无跨域 DOM 读取或自动点击 |
-| `sidebar` | Manual view in the conversation sidebar / 会话右侧栏手动视图 | Requires the official host slot; absence or embedding refusal remains a limitation / 缺少官方槽位或拒绝嵌入时不替换载体 |
-| `electron` | Separately human-launched bundled application / 人独立启动的随包应用 | Pair and authorize its page; no borrowing an existing personal browser profile / 配对并授权页面，不挪用个人设定档 |
-| `edge-existing`, `chrome-existing` | Bundled MV3 extension, current tab authorized by its action / 随包扩展授权的当前标签 | `activeTab` is not all-tabs or all-sites permission; cross-origin access may require a new human grant / 跨源不能自动提权 |
+## Runtime distribution / 运行时分发
 
-A webpage may refuse framing or embedded sign-in. A panel appearing in DSH does not make that page readable by the plugin. Do not disable site security headers, remove the sandbox, or switch browsers automatically to hide a refusal.
+The complete official Windows x64 archive is preserved across seven ordered parts, each smaller than 25 MB. The [runtime manifest](../runtime/electron-win32-x64.json) records source URLs, whole-archive and per-part hashes, and extracted-file hashes. [Electron's license](../runtime/LICENSE.electron.txt) and [Chromium notices](../runtime/LICENSES.chromium.html) are supplied separately and remain in the original archive.
 
-网页可能拒绝 iframe 或嵌入登录；界面出现不代表可检查网页。默认 `dsh` 是手动模式，即使自动收集偏好开启，也不能自动读取或下载其中的页面。官方 Desktop 侧栏禁止下载。扩展要求 Chrome/Edge 116+ 接口与明确匹配的品牌自报；缺失、冲突或其他 Chromium 品牌拒绝配对，不猜测，也不读取 profile 来认证。公开 URL 语法检查不证明 DNS 公网解析。
+首次明确打开时在本地验证、重组与解包；这不是首次联网下载安装。缺片、摘要不符、解包失败或平台不符均不以其他运行时补救。完整运行时必须随源码交付根和安装包一起保留，不能只上传 JavaScript 后期待用户自行安装 Electron。
 
-## Task and protocol / 任务与协议
+## Task and host boundaries / 任务与宿主边界
 
-- A task creates a public request ID. The human uses authenticated Settings to issue a private AP1 pairing code, then enters it only in the selected bundled controller. Do not paste it into chat. 配对绑定任务、目标及连接，不是 profile 的全局授权。
-- Codes expire after 120 seconds and are redeemable once; replacing a code invalidates the old one. Connections expire after 30 minutes idle or two hours total, and are revoked on disconnect or task cancellation/disposal. 会话结束后需重新授权，不延用旧码。
-- Exactly seven bounded operations are exposed: `open`, `inspect`, `identity`, `href`, `metadata`, `controls`, `click`. These are fixed academic-page actions, not an arbitrary JavaScript or shell interface. 没有凭据读取、Cookie 导出或直接 URL 下载操作。
-- Requests and results are associated with one authorized connection. Denial, timeout, cancellation, uncertain execution, a changed tab or a lost grant does not trigger replay or another browser. 一次配对成功也不证明论文、PDF 或文件已核验。
-- Human questions still use the host registry and its task policy. Legacy SDK dispatch retains its supported parent/root inputs; current batch dispatch uses `agent`, `toolSet`, `signal` and result association, without invented legacy inputs. Missing host capabilities fail closed.
+- Only an explicit eligible open may start a task-owned process. Status/check/download do not start or retry it. Closure or failure is terminal for that task; only a user-initiated new task can create another window.
+- 工具执行保留当前任务身份、取消信号及宿主允许的写入上下文。注册存在、配置为 `electron-only` 或子进程已连接，不等于网页可读或 PDF 已保存。
+- Human confirmation uses the host's supported interaction mechanism. Missing confirmation, cancellation, an unavailable person or changed page cannot be treated as success.
+- 受管保存只接受本次已授权点击的原生完成结果，再做稳定性、格式、身份及哈希验证；权限改变后不能绕过宿主继续保存或清理。
+- Proxy rules and old naming preferences remain compatible, but unsafe old background navigation, external-directory collection and multi-browser pairing are not preserved as features.
 
-## Degradation and evidence / 降级与证据
+## Expected limitations / 已知能力边界
 
-Valid 0.1/0.2 configuration and the four academic tool names remain compatible. This does not retain a connection to an old third-party browser or promise identical automation on every old SDK. The selected surface, task identity, human-confirmation tool and workspace policy must each be available. See [Upgrading](UPGRADING.md).
+The browser accepts only syntactically public HTTPS URLs, without userinfo, IP-literal/private-name destinations or nondefault ports; it does not downgrade to HTTP. These URL checks do not prove where DNS resolves. A preserved old proxy template must still satisfy this current navigation policy.
 
-状态中 `firstParty` 仅说明实现来源；`connected` 说明当前连接，`automation` 说明该连接的操作能力。它们都不是论文身份、验证码已完成或文件保存证明。`manual-only` 是明确的手动能力边界，不是需要安装第三方插件的错误。
+Institution-specific SSO, popup-only login, site challenges, unsupported embedded PDF viewers, encrypted/ambiguous PDFs, changing pages and host write policy can prevent completion. Popups, browser permissions and basic HTTP-auth prompts are not a supported login path; ordinary HTTPS login forms remain human-operated. Human login is not imported from a personal browser. A document visible in a viewer need not produce a managed download event, and an unarmed download or viewer Save As may be refused.
 
-Use only results attached to this native source in [Validation](VALIDATION.md). Earlier 0.3.0 builds and older releases are not this implementation's tests. Static source review or a fake browser fixture is not live DSH, extension, Electron, institutional-login or real-download acceptance.
+这些情况不允许尝试绕过验证、直接抓取文档 URL、切换载体或重放点击。具体现场结果以[验证记录](VALIDATION.md)为准；旧实现的 CI、安装或浏览器结果不能替代本实现的验收。

@@ -1,24 +1,50 @@
-DSH Academic Web Proxy
+DSH Academic Web Proxy — Electron-only variant
 
-This is an independent implementation. It is not affiliated with or endorsed
-by Zotero, DeepSeek, institutions, or the academic publishers in its hostname list.
+This is an independent project. It is not affiliated with or endorsed by
+Zotero, DeepSeek, Electron contributors, institutions or the academic
+publishers in its hostname list. The project's MIT license does not replace
+the licenses of bundled third-party components.
 
-Zotero Connector's public documentation and source informed the URL template
-behavior (%u, %h and %p) and redirect-loop prevention. No Zotero source code,
-icons, or screenshots are included in this package. Zotero Connector itself
-is licensed AGPL-3.0-or-later:
-https://github.com/zotero/zotero-connectors
+Bundled Electron runtime
+------------------------
 
-The 47 default hostnames are factual configuration entries for public academic
-websites. They are listed in src/default-hostnames.js. Institutional proxy
-templates are not included as defaults; both template fields start empty.
+The complete official Electron 45.6.1 Windows x64 archive is distributed in
+ordered parts smaller than 25 MB each. It contains Electron, Chromium and
+other third-party components with their respective licenses and notices.
+The original archive contents are retained; do not omit its license files
+when redistributing or extracting the runtime.
 
-The browser companion and optional Electron entry are part of this project.
-No third-party DSH browser plugin, DSH desktop code, or browser binaries are
-bundled. The optional manual sidebar entry uses DSH's public client API.
-Peer packages retain their respective licenses. DSH public project:
+- [Runtime manifest, provenance and hashes](runtime/electron-win32-x64.json)
+- [Electron license](runtime/LICENSE.electron.txt)
+- [Chromium and third-party notices](runtime/LICENSES.chromium.html)
+- [Official checksum list](runtime/SHASUMS256.txt)
+- Official release: https://github.com/electron/electron/releases/tag/v45.6.1
+
+Runtime inclusion does not mean that this plugin supports other platforms
+listed by upstream Electron. This bundle supports Windows x64 only.
+
+Project and installed dependencies
+---------------------------------
+
+The task-owned browser application and fixed page actions are part of this
+project. No third-party DSH browser plugin or DSH desktop implementation is
+bundled. Public DSH SDK peer packages retain their own licenses:
 https://github.com/deepseek-ai/deepseek-harness
 
-This package uses pdf-lib (MIT) as an installed dependency to read local PDF
-metadata. Its source and license are distributed by that dependency:
-https://github.com/Hopding/pdf-lib
+The pinned @electron-internal/extract-zip dependency is used for local archive
+extraction. Its package retains its license and notices. pdf-lib 1.17.1 (MIT)
+is used for local PDF metadata parsing; its source and license are supplied
+by that installed dependency: https://github.com/Hopding/pdf-lib
+
+Proxy-rule background
+---------------------
+
+Zotero Connector's public documentation and source informed URL-template
+behavior (%u, %h and %p) and redirect-loop prevention. No Zotero source code,
+icons or screenshots are bundled. Zotero Connector is AGPL-3.0-or-later:
+https://github.com/zotero/zotero-connectors
+
+Default academic hostnames are factual configuration entries. Institutional
+proxy templates are not shipped as defaults; both template fields start
+empty. These entries and license notices do not grant access to papers or
+institutional services.
