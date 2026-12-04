@@ -1,36 +1,23 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { mkdir, open, readFile, rename, unlink } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 import { normalizeHostname, validateSchemes } from './proxy.js';
 import { DEFAULT_NAMING_FIELDS, normalizeNamingFields } from './filename.js';
-import { pickTarget } from './native-surfaces.js';
+import { validFolder } from './workspace-save.js';
 
-export const DEFAULT_SETTINGS = Object.freeze({ enabled: true, useDefaultHostnames: true, customHostnames: Object.freeze([]), loginUrlScheme: '', proxiedUrlScheme: '', language: 'zh-CN', renameEnabled: false, namingFields: DEFAULT_NAMING_FIELDS, downloadDirectory: '', autoDownloadEnabled: true, autoDownloadFolder: 'download_reference', allowSkipBlockedPage: false, browserTarget: 'dsh' });
+const standard = { enabled: true, useDefaultHostnames: true, customHostnames: Object.freeze([]), loginUrlScheme: '', proxiedUrlScheme: '', language: 'zh-CN', renameEnabled: false, namingFields: DEFAULT_NAMING_FIELDS, downloadDirectory: '' };
+const collection = { autoDownloadEnabled: true, autoDownloadFolder: 'download_reference', allowSkipBlockedPage: false };
+export const DEFAULT_SETTINGS = Object.freeze({ ...standard, ...collection });
+const subset = (data, shape) => Object.fromEntries(Object.keys(shape).map(key => [key, data[key]]));
+const fingerprint = data => createHash('sha256').update(JSON.stringify(data)).digest('hex');
 const settingKeys = new Set(Object.keys(DEFAULT_SETTINGS));
-const downloadPreferenceKeys = ['autoDownloadEnabled', 'autoDownloadFolder', 'allowSkipBlockedPage', 'browserTarget'];
 const own = (object, key) => Object.prototype.hasOwnProperty.call(object, key);
 const cloneSettings = settings => ({ ...settings, customHostnames: [...settings.customHostnames], namingFields: [...settings.namingFields] });
 function plainObject(value) {
   if (value === null || typeof value !== 'object') return false;
   const prototype = Object.getPrototypeOf(value);
   return prototype === Object.prototype || prototype === null;
-}
-
-export function normalizeAutoDownloadFolder(value) {
-  const invalid = () => new TypeError('目标文件夹必须是任务工作区内的安全相对路径，不得包含绝对路径、隐藏目录、设备名或路径跳转。');
-  if (typeof value !== 'string' || !value || value.length > 512) throw invalid();
-  const folder = value.normalize('NFC').replace(/\\/g, '/');
-  const components = folder.split('/');
-  if (Buffer.byteLength(folder, 'utf8') > 512 || components.length > 8) throw invalid();
-  for (const component of components) {
-    const stem = component.split('.')[0].trimEnd();
-    if (!/^[\p{L}\p{N}_-][\p{L}\p{M}\p{N} _.-]*$/u.test(component)
-      || /[ .]$/.test(component) || component.includes('..')
-      || /^(?:con|prn|aux|nul|com[0-9¹²³]|lpt[0-9¹²³])$/i.test(stem)
-      || Buffer.byteLength(component, 'utf8') > 240) throw invalid();
-  }
-  return folder;
 }
 
 export function validateSettings(input = {}) {
@@ -70,12 +57,15 @@ export function validateSettings(input = {}) {
   if (typeof directory !== 'string' || directory.length > 2048) throw new TypeError('下载文件夹必须为本地绝对路径。');
   const downloadDirectory = directory.trim();
   if (downloadDirectory && (!isAbsolute(downloadDirectory) || /[\u0000-\u001f]/.test(downloadDirectory) || /^[\\/]{2}/.test(downloadDirectory))) throw new TypeError('下载文件夹必须为本地绝对路径，不支持网络或设备路径。');
-  const autoDownloadEnabled = own(input, 'autoDownloadEnabled') ? input.autoDownloadEnabled : DEFAULT_SETTINGS.autoDownloadEnabled;
-  const allowSkipBlockedPage = own(input, 'allowSkipBlockedPage') ? input.allowSkipBlockedPage : DEFAULT_SETTINGS.allowSkipBlockedPage;
-  if (typeof autoDownloadEnabled !== 'boolean' || typeof allowSkipBlockedPage !== 'boolean') throw new TypeError('自动下载与人工放弃选项必须为布尔值。');
-  const autoDownloadFolder = normalizeAutoDownloadFolder(own(input, 'autoDownloadFolder') ? input.autoDownloadFolder : DEFAULT_SETTINGS.autoDownloadFolder);
   validateSchemes(loginUrlScheme, proxiedUrlScheme);
-  return { enabled, useDefaultHostnames, customHostnames, loginUrlScheme, proxiedUrlScheme, language, renameEnabled, namingFields, downloadDirectory, autoDownloadEnabled, autoDownloadFolder, allowSkipBlockedPage, browserTarget: pickTarget(input) };
+  const { autoDownloadEnabled, autoDownloadFolder, allowSkipBlockedPage } = { ...collection, ...input };
+  if (typeof autoDownloadEnabled !== 'boolean' || typeof allowSkipBlockedPage !== 'boolean') throw new TypeError('下载和放弃选项必须为布尔值。');
+  if (!validFolder(autoDownloadFolder)) throw new TypeError('请选择工作区内的相对子文件夹，不可使用绝对路径或上级目录。');
+  return { enabled, useDefaultHostnames, customHostnames, loginUrlScheme, proxiedUrlScheme, language, renameEnabled, namingFields, downloadDirectory, autoDownloadEnabled, autoDownloadFolder: autoDownloadFolder.replaceAll('\\', '/'), allowSkipBlockedPage };
+}
+function checkedOptions(value) {
+  if (!plainObject(value) || Object.keys(value).length !== 3 || !Object.keys(collection).every(key => own(value, key))) throw new Error('invalid-options');
+  return subset(validateSettings(value), collection);
 }
 function storeError(code, message, statusCode) {
   const error = new Error(message); error.code = code;
@@ -114,7 +104,23 @@ export class SettingsStore {
     try {
       const record = JSON.parse(text);
       if (!plainObject(record) || Object.keys(record).length !== 3 || !own(record, 'version') || !own(record, 'revision') || !own(record, 'settings') || record.version !== 1 || !Number.isSafeInteger(record.revision) || record.revision < 0) throw new Error('Invalid settings envelope.');
-      this.#settings = validateSettings(record.settings); this.#revision = record.revision; this.#loaded = true; this.#loadError = null;
+      if (!plainObject(record.settings)) throw new Error('invalid-settings');
+      const saved = { ...record.settings };
+      if (own(saved, 'browserTarget') && ['dsh', 'sidebar', 'electron', 'edge-existing', 'chrome-existing'].includes(saved.browserTarget)) delete saved.browserTarget;
+      let combined = validateSettings(saved);
+      let extra;
+      try { extra = JSON.parse(await readFile(this.#filePath + '.workspace-v1.json', 'utf8')); } catch (error) { if (error.code !== 'ENOENT') throw error; }
+      if (extra !== undefined) {
+        if (!plainObject(extra) || extra.version !== 1) throw new Error('invalid-workspace-preferences');
+        let active = checkedOptions(extra.active);
+        if (extra.planned) {
+          const plan = extra.planned, proposed = checkedOptions(plan.options);
+          if (!Number.isSafeInteger(plan.revision) || plan.revision < 1 || !/^[0-9a-f]{64}$/.test(plan.base)) throw new Error('invalid-workspace-plan');
+          if (record.revision === plan.revision && fingerprint(subset(combined, standard)) === plan.base) active = proposed;
+        }
+        combined = { ...combined, ...active };
+      }
+      this.#settings = combined; this.#revision = record.revision; this.#loaded = true; this.#loadError = null;
       return this.get();
     } catch {
       this.#loadError = storeError('SETTINGS_CORRUPT', '配置文件损坏；修复或移走该文件后重新加载。'); this.#loaded = false;
@@ -122,19 +128,19 @@ export class SettingsStore {
     }
   }
   async load() { return this.#enqueue(() => this.#read()); }
-  async #write(settings, revision) {
-    const directory = dirname(this.#filePath);
+  async #write(data, file = this.#filePath) {
+    const directory = dirname(file);
     await mkdir(directory, { recursive: true, mode: 0o700 });
     const temporary = join(directory, `.${basename(this.#filePath)}.${process.pid}.${randomUUID()}.tmp`);
     let handle; let created = false;
     try {
       handle = await open(temporary, 'wx', 0o600); created = true;
-      await handle.writeFile(`${JSON.stringify({ version: 1, revision, settings }, null, 2)}\n`, 'utf8');
+      await handle.writeFile(`${JSON.stringify(data, null, 2)}\n`, 'utf8');
       await handle.sync(); await handle.close(); handle = undefined;
       // Windows readers/virus scanners can briefly hold the destination open.
       // Retry only transient sharing errors; never fall back to truncate/write.
       for (let attempt = 0; ; attempt++) {
-        try { await rename(temporary, this.#filePath); break; }
+        try { await rename(temporary, file); break; }
         catch (error) {
           if (process.platform !== 'win32' || !['EPERM', 'EACCES', 'EBUSY'].includes(error.code) || attempt >= 5) throw error;
           await new Promise(resolve => setTimeout(resolve, 10 * 2 ** attempt));
@@ -147,17 +153,25 @@ export class SettingsStore {
     }
   }
   async save(next, { revision } = {}) {
-    const settings = validateSettings(next);
-    const omittedPreferences = downloadPreferenceKeys.filter(key => !own(next ?? {}, key));
+    const input = validateSettings(next), supplied = new Set(Object.keys(next));
     if (revision !== undefined && (!Number.isSafeInteger(revision) || revision < 0)) throw new TypeError('revision 必须为非负整数。');
     return this.#enqueue(async () => {
       if (this.#loadError) throw this.#loadError;
       if (!this.#loaded) await this.#read();
       if (revision !== undefined && revision !== this.#revision) throw storeError('SETTINGS_REVISION_CONFLICT', '配置已由其他窗口修改，请重新载入后保存。', 409);
       if (this.#revision === Number.MAX_SAFE_INTEGER) throw storeError('SETTINGS_REVISION_EXHAUSTED', '配置版本号已达到上限。');
-      for (const key of omittedPreferences) settings[key] = this.#settings[key];
       const nextRevision = this.#revision + 1;
-      try { await this.#write(settings, nextRevision); }
+      const settings = { ...input };
+      for (const key of ['language', 'renameEnabled', 'namingFields', 'downloadDirectory', ...Object.keys(collection)]) if (!supplied.has(key)) settings[key] = this.#settings[key];
+      const base = subset(settings, standard), options = subset(settings, collection), previous = subset(this.#settings, collection);
+      const side = this.#filePath + '.workspace-v1.json';
+      const changed = fingerprint(previous) !== fingerprint(options);
+      const keep = changed || fingerprint(options) !== fingerprint(collection);
+      try {
+        if (keep) await this.#write({ version: 1, active: previous, planned: { revision: nextRevision, base: fingerprint(base), options } }, side);
+        await this.#write({ version: 1, revision: nextRevision, settings: base });
+        if (keep) await this.#write({ version: 1, active: options }, side);
+      }
       catch { throw storeError('SETTINGS_UNAVAILABLE', '无法保存配置。'); }
       this.#settings = settings; this.#revision = nextRevision;
       return { settings: this.get(), revision: this.#revision };

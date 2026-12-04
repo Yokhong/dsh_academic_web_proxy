@@ -1,3 +1,4 @@
+/* DSH 0.2.0-rc.2 client entry. Original implementation; no build step. */
 window.__ModuleLoader__.load({ id: 'dsh-academic-web-proxy', factory(require) {
   const module = { exports: {} };
   const React = require('react');
@@ -5,14 +6,13 @@ window.__ModuleLoader__.load({ id: 'dsh-academic-web-proxy', factory(require) {
   const NAME = 'dsh-academic-web-proxy';
   const NS = 'settings.' + NAME;
   const ROUTE = 'api/' + NAME;
-  const TARGETS = ['dsh', 'sidebar', 'electron', 'edge-existing', 'chrome-existing'];
-  const FIELDS = ['enabled', 'useDefaultHostnames', 'customHostnames', 'loginUrlScheme', 'proxiedUrlScheme', 'language', 'renameEnabled', 'namingFields', 'downloadDirectory', 'autoDownloadEnabled', 'autoDownloadFolder', 'allowSkipBlockedPage', 'browserTarget'];
+  const FIELDS = ['enabled', 'useDefaultHostnames', 'customHostnames', 'loginUrlScheme', 'proxiedUrlScheme', 'language', 'renameEnabled', 'namingFields', 'downloadDirectory', 'autoDownloadEnabled', 'autoDownloadFolder', 'allowSkipBlockedPage'];
   const LANGUAGES = ['zh-CN', 'zh-TW', 'en-US'];
   const NAMING_FIELDS = ['title', 'author', 'year', 'venue', 'platform'];
   const DEFAULT_NAMING_FIELDS = ['title', 'year', 'platform'];
   const FIELD_LABELS = { title: 'paperTitle', author: 'paperAuthor', year: 'paperYear', venue: 'paperVenue', platform: 'paperPlatform' };
   const LANGUAGE_LABELS = { 'zh-CN': 'simplifiedChinese', 'zh-TW': 'traditionalChinese', 'en-US': 'americanEnglish' };
-  const STATUS_KEYS = { 'first-party': 'modeNative', starting: 'modeStarting', restricted: 'modeRestricted', unconfigured: 'modeUnconfigured',
+  const STATUS_KEYS = { starting: 'modeStarting', restricted: 'modeRestricted', unconfigured: 'modeUnconfigured',
     disabled: 'modeDisabled', unavailable: 'modeUnavailable', 'desktop-bridge': 'modeDesktop', 'tools-only': 'modeToolsOnly' };
   const PENDING_KEYS = { login: 'pendingLogin', challenge: 'pendingChallenge' };
   const SAVE_DELAY = 600;
@@ -54,19 +54,11 @@ window.__ModuleLoader__.load({ id: 'dsh-academic-web-proxy', factory(require) {
     urlHidden: '地址不可显示', on: '开启', off: '关闭', blank: '留空', none: '无',
     language: '界面语言', languageHint: '仅控制此插件的设置界面。选择后立即生效并自动保存，与 DSH 的界面语言独立。',
     simplifiedChinese: '简体中文', traditionalChinese: '繁体中文', americanEnglish: '美式英语',
-    downloads: '论文下载与工作区保存', autoDownloadEnabled: '自动完成支持的下载与工作区收集',
-    autoDownloadHint: '默认开启并记住选择。通过 academic_proxy_open 显式打开符合条件的论文页时，会尝试该页主 PDF 下载与工作区收集。autoDownload:false 可单次关闭；此开关关闭时，autoDownload:true 不会覆盖它。不会后台抓取论文，也不保证所有网站均支持自动保存。',
-    autoDownloadFolder: '工作区目标文件夹（相对路径）',
-    autoDownloadFolderHint: '默认 download_reference，位于当前任务工作区内。可填写 papers/2026；仅在受支持的下载请求中创建目的目录，修改设置不会创建文件夹。',
-    invalidAutoDownloadFolder: '请填写安全的相对目录：不允许绝对路径、..、隐藏目录、设备名或特殊符号。修正后才会自动保存设置。',
-    downloadHumanHint: '原生 PDF 查看器或保存对话框可能需要你操作。点击下载不等于已保存；以实际文件校验结果为准。不会更改浏览器全局下载设置。',
-    downloadResumeHint: '首次遇到登录或验证时会尝试正式人工交接。请在同一原标签页完成操作；仅仍提示等待时再调用 academic_proxy_check({resume:true})，已确认解除时无需重复恢复。取消或跳过接管不算完成；恢复会重新检查状态，不重放点击或重复下载。',
-    allowSkipBlockedPage: '允许人工放弃受阻论文（不推荐）',
-    allowSkipBlockedPageHint: '默认关闭。开启仅允许你明确选择放弃整项论文，不是跳过验证页。不会自动跳过、解决或重试 CAPTCHA，也不会绕过登录、付费墙或访问限制。',
+    collection: '工作区论文下载', autoDownloadEnabled: '自动保存正文 PDF', autoHelp: '默认开启。只点击一个明确的正文 PDF 控件；只有新文件与论文元数据相符才报告已保存。仅打开阅读器时，请手动另存为。', autoDownloadFolder: '工作区内的目标文件夹', folderHelp: '默认 download_reference，首次收集时创建。可填写子目录，如 papers/2026。若浏览器下载到别处，可在下方填写实际下载文件夹作为来源。', allowSkipBlockedPage: '允许我放弃受阻论文（不建议）', skipHelp: '遇到验证立即暂停，由你在原标签页操作。放弃仅结束这一项，不跳过验证，也不会下载该论文。',
     naming: 'PDF 文件命名', renameEnabled: '启用 PDF 文件重命名',
-    renameHint: '默认关闭。开启后会记住此选择；工作区收集时，已校验且明确匹配论文元数据的新 PDF 按所选字段命名。不会批量重命名已有文件。',
-    downloadDirectory: '浏览器保存／暂存来源文件夹（绝对路径）',
-    downloadDirectoryHint: '可选的外部来源目录，与工作区目标不同。留空时，工作区收集仅观察目标文件夹，不猜测系统下载目录；浏览器保存到外部文件夹时，请显式填写其实际路径。此旧版字段同时是旧重命名监测的来源，不修改浏览器全局设置。仅处理观察到下载过程且匹配论文元数据的新 PDF。',
+    renameHint: '默认关闭。请主动开启一次，保存后会记住此选择。设置本地下载文件夹后，符合条件的新 PDF 下载按所选字段命名。',
+    downloadDirectory: '本地下载文件夹（绝对路径）',
+    downloadDirectoryHint: '填写浏览器实际使用的本地下载文件夹的绝对路径；留空时不监测。仅处理已观察到临时文件下载过程、完成校验且能明确匹配论文元数据的新 PDF。不会批量重命名已有文件，也不会监测其他文件夹。',
     renamingNeedsDirectory: '请设置本地下载文件夹以启用监测。', renamingDirectoryUnavailable: '下载文件夹不可用，请检查路径和访问权限。',
     namingFields: '文件名字段', namingHint: '勾选的字段按下列固定顺序排列，使用下划线“_”连接，扩展名为 .pdf。',
     paperTitle: '论文标题', paperAuthor: '作者（第一作者）', paperYear: '发表年份', paperVenue: '期刊或会议', paperPlatform: '平台',
@@ -126,19 +118,11 @@ window.__ModuleLoader__.load({ id: 'dsh-academic-web-proxy', factory(require) {
     urlHidden: '位址無法顯示', on: '開啟', off: '關閉', blank: '留空', none: '無',
     language: '介面語言', languageHint: '僅控制此外掛的設定介面。選擇後立即生效並自動儲存，與 DSH 的介面語言獨立。',
     simplifiedChinese: '簡體中文', traditionalChinese: '繁體中文', americanEnglish: '美式英語',
-    downloads: '論文下載與工作區儲存', autoDownloadEnabled: '自動完成支援的下載與工作區收集',
-    autoDownloadHint: '預設開啟並記住選擇。透過 academic_proxy_open 明確開啟符合條件的論文頁時，會嘗試該頁主要 PDF 下載與工作區收集。autoDownload:false 可單次關閉；此開關關閉時，autoDownload:true 不會覆蓋它。不會背景擷取論文，也不保證所有網站均支援自動儲存。',
-    autoDownloadFolder: '工作區目標資料夾（相對路徑）',
-    autoDownloadFolderHint: '預設 download_reference，位於目前任務工作區內。可填寫 papers/2026；僅在支援的下載請求中建立目的資料夾，修改設定不會建立資料夾。',
-    invalidAutoDownloadFolder: '請填寫安全的相對目錄：不允許絕對路徑、..、隱藏目錄、裝置名稱或特殊符號。修正後才會自動儲存設定。',
-    downloadHumanHint: '原生 PDF 檢視器或儲存對話框可能需要你操作。點選下載不等於已儲存；以實際檔案驗證結果為準。不會變更瀏覽器全域下載設定。',
-    downloadResumeHint: '首次遇到登入或驗證時會嘗試正式人工交接。請在同一原分頁完成操作；僅仍提示等待時再呼叫 academic_proxy_check({resume:true})，已確認解除時無需重複恢復。取消或略過接管不算完成；恢復會重新檢查狀態，不重播點選或重複下載。',
-    allowSkipBlockedPage: '允許人工放棄受阻論文（不建議）',
-    allowSkipBlockedPageHint: '預設關閉。開啟僅允許你明確選擇放棄整項論文，不是略過驗證頁。不會自動略過、解決或重試 CAPTCHA，也不會繞過登入、付費牆或存取限制。',
+    collection: '工作區論文下載', autoDownloadEnabled: '自動儲存正文 PDF', autoHelp: '預設開啟。只點擊一個明確的正文 PDF 控制項；新檔案與論文資料相符才回報已儲存。若只開啟閱讀器，請手動另存新檔。', autoDownloadFolder: '工作區內的目標資料夾', folderHelp: '預設 download_reference，首次收集時建立。可填子目錄，例如 papers/2026。若瀏覽器下載到其他位置，可在下方填入實際下載資料夾作為來源。', allowSkipBlockedPage: '允許我放棄受阻論文（不建議）', skipHelp: '遇到驗證立即暫停，由你在原分頁操作。放棄只會結束此項，不會跳過驗證或下載論文。',
     naming: 'PDF 檔案命名', renameEnabled: '啟用 PDF 檔案重新命名',
-    renameHint: '預設關閉。開啟後會記住此選擇；工作區收集時，已驗證且明確符合論文中繼資料的新 PDF 依所選欄位命名。不會批次重新命名既有檔案。',
-    downloadDirectory: '瀏覽器儲存／暫存來源資料夾（絕對路徑）',
-    downloadDirectoryHint: '選用的外部來源目錄，與工作區目標不同。留空時，工作區收集僅觀察目標資料夾，不猜測系統下載目錄；瀏覽器儲存到外部資料夾時，請明確填寫其實際路徑。此舊版欄位同時是舊重新命名監測的來源，不變更瀏覽器全域設定。僅處理觀察到下載過程且符合論文中繼資料的新 PDF。',
+    renameHint: '預設關閉。請主動開啟一次，儲存後會記住此選擇。設定本機下載資料夾後，符合條件的新 PDF 下載依所選欄位命名。',
+    downloadDirectory: '本機下載資料夾（絕對路徑）',
+    downloadDirectoryHint: '填寫瀏覽器實際使用的本機下載資料夾的絕對路徑；留空時不監測。僅處理已觀察到暫存檔下載過程、完成驗證且能明確比對論文中繼資料的新 PDF。不會批次重新命名既有檔案，也不會監測其他資料夾。',
     renamingNeedsDirectory: '請設定本機下載資料夾以啟用監測。', renamingDirectoryUnavailable: '下載資料夾無法使用，請檢查路徑與存取權限。',
     namingFields: '檔名欄位', namingHint: '勾選的欄位依下列固定順序排列，使用底線「_」連接，副檔名為 .pdf。',
     paperTitle: '論文標題', paperAuthor: '作者（第一作者）', paperYear: '發表年份', paperVenue: '期刊或會議', paperPlatform: '平台',
@@ -198,19 +182,11 @@ window.__ModuleLoader__.load({ id: 'dsh-academic-web-proxy', factory(require) {
     urlHidden: 'Address unavailable', on: 'On', off: 'Off', blank: 'Empty', none: 'None',
     language: 'Interface language', languageHint: 'Controls this plugin’s settings only. Changes apply immediately and save automatically, independently of the DSH interface language.',
     simplifiedChinese: 'Simplified Chinese', traditionalChinese: 'Traditional Chinese', americanEnglish: 'American English',
-    downloads: 'Paper downloads and workspace saves', autoDownloadEnabled: 'Automatically complete supported downloads and workspace collection',
-    autoDownloadHint: 'On by default; your choice is saved. Explicitly opening an eligible paper page with academic_proxy_open attempts its main PDF download and workspace collection. autoDownload:false disables one attempt; autoDownload:true cannot override this switch when off. It does not fetch papers in the background or promise automatic saving on every site.',
-    autoDownloadFolder: 'Workspace destination folder (relative path)',
-    autoDownloadFolderHint: 'Defaults to download_reference inside the current task workspace. You may enter papers/2026. The destination is created only for a supported download request, not when settings change.',
-    invalidAutoDownloadFolder: 'Enter a safe relative folder: absolute paths, .., hidden folders, device names and special characters are not allowed. Correct it before settings can save automatically.',
-    downloadHumanHint: 'Native PDF viewers or save dialogs may need your action. A download click is not a saved file; rely on actual file verification. Global browser download settings are never changed.',
-    downloadResumeHint: 'The first login or verification detection attempts a formal human handoff. Complete it in the same original tab. Call academic_proxy_check({resume:true}) only if the task still reports waiting; a confirmed cleared gate needs no further resume. Cancelling or skipping a takeover is not completion. Resuming rechecks state without replaying clicks or repeating downloads.',
-    allowSkipBlockedPage: 'Allow human abandonment of a blocked paper (not recommended)',
-    allowSkipBlockedPageHint: 'Off by default. Enabling this only lets you explicitly abandon the whole paper item, not skip a verification page. It never automatically skips, solves or retries a CAPTCHA or bypasses login, paywalls or access restrictions.',
+    collection: 'Workspace paper downloads', autoDownloadEnabled: 'Automatically save the article PDF', autoHelp: 'On by default. Clicks one unambiguous article PDF control. Only a verified new PDF matching the paper is reported as saved. If a viewer opens instead, use Save As.', autoDownloadFolder: 'Destination folder inside this workspace', folderHelp: 'Defaults to download_reference and is created on first collection. Subfolders such as papers/2026 are supported. If the browser saves elsewhere, set its actual local download folder below as the source.', allowSkipBlockedPage: 'Let me abandon a blocked article (not recommended)', skipHelp: 'Automation stops at the first challenge. Complete it yourself in the original tab. Abandoning ends the item without access or download.',
     naming: 'PDF filenames', renameEnabled: 'Enable PDF file renaming',
-    renameHint: 'Off by default; enabling it saves your choice. Workspace collection names verified new PDFs with an unambiguous paper-metadata match using the selected fields. Existing files are not renamed in bulk.',
-    downloadDirectory: 'Browser save / staging source folder (absolute path)',
-    downloadDirectoryHint: 'Optional external source, separate from the workspace destination. When empty, workspace collection watches only the destination and never guesses system download folders. If the browser saves elsewhere, enter that actual folder explicitly. This legacy field also supplies the legacy rename-monitor source; it does not change global browser settings. Only observed new downloads with matching paper metadata qualify.',
+    renameHint: 'Off by default. Turn this on once to save your preference. After you set a local download folder, eligible new PDF downloads use the selected fields.',
+    downloadDirectory: 'Local download folder (absolute path)',
+    downloadDirectoryHint: 'Enter the absolute path of the local folder your browser downloads to. Leave it empty to stop monitoring. Only new PDFs with an observed temporary download file, verified completion, and an unambiguous match to paper metadata are eligible. Existing files and other folders are not processed.',
     renamingNeedsDirectory: 'Set a local download folder to enable monitoring.', renamingDirectoryUnavailable: 'The download folder is unavailable. Check its path and access permissions.',
     namingFields: 'Filename fields', namingHint: 'Selected fields use the fixed order below, joined with underscores “_” and followed by .pdf.',
     paperTitle: 'Paper title', paperAuthor: 'Author (first author)', paperYear: 'Publication year', paperVenue: 'Journal or conference', paperPlatform: 'Platform',
@@ -234,9 +210,6 @@ window.__ModuleLoader__.load({ id: 'dsh-academic-web-proxy', factory(require) {
     renamingUnsupported: 'This browser does not support automatic renaming. Downloads keep their original filenames.', renamingDisabled: 'Automatic renaming is off.',
     renamingPending: 'Pending downloads: {count}',
   };
-  Object.assign(zh, { browserTarget: '浏览方式', dsh: 'DSH 内嵌面板（人工）', sidebar: 'DSH 官方右侧栏（人工）', electron: '独立 Electron 窗口', 'edge-existing': 'Edge · 当前设定档', 'chrome-existing': 'Chrome · 当前设定档', modeNative: '插件自带浏览连接', modeNativeHint: '未授权时不会打开浏览器、读取页面或更换设定档。', surfaceId: '当前任务的请求 ID', surfaceHelp: '先让当前对话打开论文，再粘贴工具返回的请求 ID。切换方式后须重新授权。', panelHelp: '仅人工浏览；网站可能拒绝嵌入，侧栏可能不允许下载。不会改用其他浏览器。', electronHelp: '先手动启动随包提供的 Electron 入口，在其本地控制窗配对。此窗口不使用个人设定档。', existingHelp: '在要使用的实际浏览器设定档加载随包扩展，在目标论文标签页点击扩展图标。请只在扩展控制页输入配对码，不要发给聊天。', pair: '生成临时配对码', disconnect: '断开此连接', openSurface: '在所选位置打开', surfaceClose: '关闭面板并清除', surfaceFailure: '未打开或配对：请确认设置已保存、请求未过期，且处于原对话。', sidebarUnavailable: '当前视图没有此对话的官方 Browser。请返回原对话，在右侧栏向导选择“学术网页代理”。', surfaceSent: '已向所选位置提交请求。请在该位置确认页面，不代表已经下载。', disconnected: '已断开', secretHint: '临时码仅供本人在所选载体输入；请勿分享。' });
-  Object.assign(zhTW, { browserTarget: '瀏覽方式', dsh: 'DSH 內嵌面板（人工）', sidebar: 'DSH 官方右側欄（人工）', electron: '獨立 Electron 視窗', 'edge-existing': 'Edge · 目前設定檔', 'chrome-existing': 'Chrome · 目前設定檔', modeNative: '插件內建瀏覽連線', modeNativeHint: '未授權時不會開啟瀏覽器、讀取網頁或更換設定檔。', surfaceId: '目前任務的請求 ID', surfaceHelp: '先讓目前對話開啟論文，再貼上工具傳回的請求 ID。切換方式後必須重新授權。', panelHelp: '僅人工瀏覽；網站可能拒絕嵌入，側欄可能不允許下載。不會改用其他瀏覽器。', electronHelp: '先手動啟動隨附的 Electron 入口，並在本機控制視窗配對。此視窗不會使用個人設定檔。', existingHelp: '在要使用的瀏覽器設定檔載入隨附擴充功能，於目標論文分頁點擊其圖示。只在擴充功能控制頁輸入配對碼，請勿傳至聊天。', pair: '產生臨時配對碼', disconnect: '中斷此連線', openSurface: '在所選位置開啟', surfaceClose: '關閉面板並清除', surfaceFailure: '未開啟或配對：請確認設定已儲存、請求尚未過期，並位於原對話。', sidebarUnavailable: '目前檢視沒有此對話的官方 Browser。請回到原對話，在右側欄選擇「學術網頁代理」。', surfaceSent: '已向所選位置提交請求。請在該位置確認頁面，不代表已下載。', disconnected: '已中斷', secretHint: '臨時碼僅供本人在所選載體輸入，請勿分享。' });
-  Object.assign(en, { browserTarget: 'Browser surface', dsh: 'DSH embedded panel (manual)', sidebar: 'Official DSH right sidebar (manual)', electron: 'Independent Electron window', 'edge-existing': 'Edge · current profile', 'chrome-existing': 'Chrome · current profile', modeNative: 'First-party browser connection', modeNativeHint: 'No browser is opened, inspected or substituted without authorization.', surfaceId: 'Request ID from this task', surfaceHelp: 'Ask this conversation to open the article, then paste its request ID. Changing the surface requires new authorization.', panelHelp: 'Manual browsing only. Sites may refuse framing and the sidebar may prohibit downloads. There is no fallback.', electronHelp: 'Start the included Electron entry yourself and pair in its local controller. It does not use a personal profile.', existingHelp: 'Load the included extension into the actual browser profile and click its toolbar icon on the article tab. Enter the private code only in its controller, never in chat.', pair: 'Generate temporary pairing code', disconnect: 'Disconnect this connection', openSurface: 'Open on selected surface', surfaceClose: 'Close panel and clear', surfaceFailure: 'Not opened or paired. Check the saved selection, request expiry and original conversation.', sidebarUnavailable: 'The official Browser is not available for this conversation in this view. Return to the original conversation and select Academic Web Proxy in the right sidebar guide.', surfaceSent: 'Request sent to the selected surface. Confirm the page there; this does not mean a file was downloaded.', disconnected: 'Disconnected', secretHint: 'Private, temporary code. Enter it only in the selected connector.' });
   const DICTIONARIES = { 'zh-CN': zh, 'zh-TW': zhTW, 'en-US': en };
   const translate = language => (key, values) => (DICTIONARIES[language]?.[key] || zh[key] || key)
     .replace(/\{(\w+)\}/g, (_, name) => String(values?.[name] ?? ''));
@@ -254,21 +227,6 @@ window.__ModuleLoader__.load({ id: 'dsh-academic-web-proxy', factory(require) {
   function normalizeNamingFields(value) {
     if (!Array.isArray(value) || Array.from(value).some(field => !NAMING_FIELDS.includes(field)) || new Set(value).size !== value.length) return null;
     return NAMING_FIELDS.filter(field => value.includes(field));
-  }
-  function normalizeAutoDownloadFolder(value) {
-    if (typeof value !== 'string' || !value || value.length > 512) return null;
-    const folder = value.normalize('NFC').replace(/\\/g, '/');
-    const components = folder.split('/');
-    const bytes = text => new TextEncoder().encode(text).length;
-    if (bytes(folder) > 512 || components.length > 8) return null;
-    for (const component of components) {
-      const stem = component.split('.')[0].trimEnd();
-      if (!/^[\p{L}\p{N}_-][\p{L}\p{M}\p{N} _.-]*$/u.test(component)
-        || /[ .]$/.test(component) || component.includes('..')
-        || /^(?:con|prn|aux|nul|com[0-9¹²³]|lpt[0-9¹²³])$/i.test(stem)
-        || bytes(component) > 240) return null;
-    }
-    return folder;
   }
   function filenamePreview(metadata, fields, original = 'original.pdf') {
     // An example only: actual metadata validation, length limits and collision handling live on the backend.
@@ -290,10 +248,7 @@ window.__ModuleLoader__.load({ id: 'dsh-academic-web-proxy', factory(require) {
     renameEnabled: settings.renameEnabled === undefined ? false : settings.renameEnabled,
     namingFields: normalizeNamingFields(settings.namingFields === undefined ? DEFAULT_NAMING_FIELDS : settings.namingFields),
     downloadDirectory: settings.downloadDirectory === undefined ? '' : settings.downloadDirectory,
-    autoDownloadEnabled: settings.autoDownloadEnabled === undefined ? true : settings.autoDownloadEnabled,
-    autoDownloadFolder: settings.autoDownloadFolder === undefined ? 'download_reference' : settings.autoDownloadFolder,
-    allowSkipBlockedPage: settings.allowSkipBlockedPage === undefined ? false : settings.allowSkipBlockedPage,
-    browserTarget: settings.browserTarget === undefined ? 'dsh' : settings.browserTarget,
+    autoDownloadEnabled: settings.autoDownloadEnabled ?? true, autoDownloadFolder: settings.autoDownloadFolder ?? 'download_reference', allowSkipBlockedPage: settings.allowSkipBlockedPage ?? false,
   });
   const equal = (a, b) => JSON.stringify(a) === JSON.stringify(b);
   const validId = id => (typeof id === 'string' && id.length > 0) || Number.isSafeInteger(id);
@@ -308,18 +263,14 @@ window.__ModuleLoader__.load({ id: 'dsh-academic-web-proxy', factory(require) {
       || settings.renameEnabled !== undefined && typeof settings.renameEnabled !== 'boolean'
       || settings.namingFields !== undefined && normalizeNamingFields(settings.namingFields) === null
       || settings.downloadDirectory !== undefined && typeof settings.downloadDirectory !== 'string'
-      || settings.autoDownloadEnabled !== undefined && typeof settings.autoDownloadEnabled !== 'boolean'
-      || settings.autoDownloadFolder !== undefined && normalizeAutoDownloadFolder(settings.autoDownloadFolder) === null
-      || settings.allowSkipBlockedPage !== undefined && typeof settings.allowSkipBlockedPage !== 'boolean'
-       || settings.browserTarget !== undefined && !TARGETS.includes(settings.browserTarget)
+      || settings.autoDownloadFolder !== undefined && typeof settings.autoDownloadFolder !== 'string'
+      || ['allowSkipBlockedPage', 'autoDownloadEnabled'].some(key => settings[key] !== undefined && typeof settings[key] !== 'boolean')
       || !Number.isSafeInteger(data.revision) || data.revision < 0
       || !Array.isArray(data.defaultHostnames) || !data.defaultHostnames.every(host => typeof host === 'string')
       || !data.status || typeof data.status.mode !== 'string') {
       throw Object.assign(new Error('invalidResponse'), { key: 'invalidResponse' });
     }
-    const normalized = copySettings(settings);
-    normalized.autoDownloadFolder = normalizeAutoDownloadFolder(normalized.autoDownloadFolder);
-    return { settings: normalized, defaultHostnames: [...data.defaultHostnames], revision: data.revision, status: data.status };
+    return { settings: copySettings(settings), defaultHostnames: [...data.defaultHostnames], revision: data.revision, status: data.status };
   }
 
   // Retain remote edits to untouched fields and independently merge checkbox/list changes.
@@ -371,14 +322,11 @@ window.__ModuleLoader__.load({ id: 'dsh-academic-web-proxy', factory(require) {
     let dueAt = 0;
     let statusRequest = 0;
     let statusApplied = 0;
-    let surfaceEpoch = 0;
-    let secretTimer = null;
     let state = {
       settings: null, defaultHostnames: [], revision: null, loading: false, loadError: null,
       saveState: 'saved', saveError: null, review: null,
       hostnameInput: '', hostnameError: '', status: null, statusError: null, statusUnavailable: false,
       statusLoading: false, presenting: [], presented: [], presentError: null,
-      requestId: '', pairingCode: '', pairingPage: '', panelUrl: '', surfaceNote: '', surfaceBusy: false,
     };
     const publish = patch => {
       if (!alive) return;
@@ -421,56 +369,14 @@ window.__ModuleLoader__.load({ id: 'dsh-academic-web-proxy', factory(require) {
       }
     }
 
-    function clearSurface(requestId = '') {
-      surfaceEpoch++;
-      if (secretTimer !== null) cancel(secretTimer);
-      secretTimer = null;
-      if (requestId !== state.requestId || state.pairingCode || state.pairingPage || state.panelUrl || state.surfaceNote || state.surfaceBusy) publish({ requestId, pairingCode: '', pairingPage: '', panelUrl: '', surfaceNote: '', surfaceBusy: false });
-    }
-    async function surfaceAction(action, position) {
-      const { settings, revision, requestId, saveState } = state;
-      if (!alive || state.surfaceBusy || !settings?.enabled || saveState !== 'saved' || state.loading || !/^[a-f0-9]{32}$/.test(requestId)) return false;
-      const target = settings.browserTarget, panel = ['sidebar','dsh'].includes(target);
-      if (!(panel ? action === 'sidebar-link' : ['pairing','disconnect'].includes(action))) return false;
-      const sidebar = target === 'sidebar' ? (position ?? options.sidebar?.()) : null;
-      clearSurface(requestId);
-      if (target === 'sidebar' && !sidebar?.active?.()) { publish({ surfaceNote: 'sidebarUnavailable' }); return false; }
-      const epoch = surfaceEpoch;
-      const current = () => alive && epoch === surfaceEpoch && saved?.browserTarget === target && state.revision === revision && state.saveState === 'saved' && state.settings.enabled;
-      publish({ surfaceBusy: true });
-      try {
-        const result = await request('/' + action, 'POST', { requestId, target, revision, ...(sidebar ? {sessionId:sidebar.sessionId} : {}) });
-        if (!current()) return false;
-        if (action === 'pairing') {
-          if (!/^AP1:[1-9]\d{0,4}:[A-Za-z0-9_-]{43}$/.test(result.code)) throw new Error();
-          const page = result.url === undefined ? null : new URL(result.url);
-          if (page && (!['https:', 'http:'].includes(page.protocol) || page.username || page.password || page.port || !page.hostname.includes('.'))) throw new Error();
-          publish({ pairingCode: result.code, pairingPage: page?.href || '' });
-          secretTimer = later(() => { if (epoch === surfaceEpoch) clearSurface(requestId); }, 120000);
-        } else if (action === 'disconnect') {
-          if (result.disconnected !== true) throw new Error();
-          clearSurface(); publish({ surfaceNote: 'disconnected' });
-        } else {
-          const url = new URL(result.url);
-          if (result.target !== target || !['https:','http:'].includes(url.protocol) || url.username || url.password || url.port || !url.hostname.includes('.') || url.origin === window.location?.origin) throw new Error();
-          if (sidebar) { if (!sidebar.active()) throw new Error(); sidebar.open(url.href); }
-          publish({ panelUrl: sidebar ? '' : url.href, surfaceNote: 'surfaceSent' });
-        }
-        return true;
-      } catch { if (current()) publish({ pairingCode: '', panelUrl: '', surfaceNote: 'surfaceFailure' }); return false; }
-      finally { if (current()) publish({ surfaceBusy: false }); }
-    }
-
     function scheduleSave() {
       clearSaveTimer();
       if (!alive || !dirty() || state.loading || inFlight || ['conflict', 'review', 'error'].includes(state.saveState)) return;
       publish({ saveState: 'waiting' });
-      if (normalizeAutoDownloadFolder(state.settings.autoDownloadFolder) === null) return;
       saveTimer = later(() => { saveTimer = null; void save(); }, Math.max(0, dueAt - clock()));
     }
     async function save() {
       if (!alive || inFlight || state.loading || !dirty() || ['conflict', 'review', 'error'].includes(state.saveState)) return;
-      if (normalizeAutoDownloadFolder(state.settings.autoDownloadFolder) === null) return;
       clearSaveTimer();
       inFlight = true;
       const sent = copySettings(state.settings);
@@ -500,7 +406,6 @@ window.__ModuleLoader__.load({ id: 'dsh-academic-web-proxy', factory(require) {
 
     async function load() {
       if (!alive || state.loading || inFlight) return;
-      clearSurface();
       clearSaveTimer();
       const version = editVersion;
       const statusTicket = ++statusRequest;
@@ -530,14 +435,12 @@ window.__ModuleLoader__.load({ id: 'dsh-academic-web-proxy', factory(require) {
     function edit(key, value) {
       if (!alive || !state.settings || !FIELDS.includes(key)) return false;
       if (key === 'language' && !LANGUAGES.includes(value)
-        || key === 'browserTarget' && !TARGETS.includes(value)
-        || ['enabled', 'useDefaultHostnames', 'renameEnabled', 'autoDownloadEnabled', 'allowSkipBlockedPage'].includes(key) && typeof value !== 'boolean'
+        || ['renameEnabled', 'autoDownloadEnabled', 'allowSkipBlockedPage'].includes(key) && typeof value !== 'boolean'
         || key === 'namingFields' && normalizeNamingFields(value) === null
         || ['downloadDirectory', 'autoDownloadFolder'].includes(key) && typeof value !== 'string') return false;
       const next = copySettings(state.settings);
       next[key] = key === 'namingFields' ? normalizeNamingFields(value) : key === 'customHostnames' ? [...value] : value;
       if (equal(next, state.settings)) return false;
-      clearSurface();
       editVersion++;
       dueAt = clock() + SAVE_DELAY;
       const paused = ['conflict', 'review'].includes(state.saveState);
@@ -600,12 +503,10 @@ window.__ModuleLoader__.load({ id: 'dsh-academic-web-proxy', factory(require) {
         if (!alive) return () => {};
         listeners.add(listener);
         scheduleStatus(0);
-        return () => { listeners.delete(listener); if (!listeners.size) { clearPollTimer(); clearSurface(); } };
+        return () => { listeners.delete(listener); if (!listeners.size) clearPollTimer(); };
       },
       start() { if (!state.settings && !state.loading) void load(); },
       load, edit, refreshStatus, present,
-      clearSurface, surfaceAction,
-      setRequestId(value) { clearSurface(typeof value === 'string' ? value.trim().slice(0, 64) : ''); },
       setHostnameInput(value) { publish({ hostnameInput: value, hostnameError: '' }); },
       addHostname() {
         if (!state.settings) return false;
@@ -634,7 +535,6 @@ window.__ModuleLoader__.load({ id: 'dsh-academic-web-proxy', factory(require) {
         scheduleSave();
       },
       dispose() {
-        clearSurface();
         alive = false;
         clearSaveTimer();
         clearPollTimer();
@@ -695,7 +595,7 @@ window.__ModuleLoader__.load({ id: 'dsh-academic-web-proxy', factory(require) {
       const unsubscribe = controller.subscribe(setState);
       setState(controller.getState());
       controller.start();
-      return () => { unsubscribe(); controller.clearSurface(); };
+      return unsubscribe;
     }, [controller]);
     const message = error => error ? (error.key ? t(error.key) : error.message || t('requestFailed')) : '';
     const button = (text, onClick, props = {}) => h('button', { type: 'button', className: 'dsh-awp-button', onClick, ...props }, text);
@@ -718,8 +618,7 @@ window.__ModuleLoader__.load({ id: 'dsh-academic-web-proxy', factory(require) {
 
     const serverValues = state.review?.settings;
     const fieldNames = { enabled: 'enabled', useDefaultHostnames: 'useDefaults', customHostnames: 'custom', loginUrlScheme: 'login',
-      proxiedUrlScheme: 'proxied', language: 'language', renameEnabled: 'renameEnabled', namingFields: 'namingFields', downloadDirectory: 'downloadDirectory',
-      autoDownloadEnabled: 'autoDownloadEnabled', autoDownloadFolder: 'autoDownloadFolder', allowSkipBlockedPage: 'allowSkipBlockedPage', browserTarget: 'browserTarget' };
+      proxiedUrlScheme: 'proxied', language: 'language', renameEnabled: 'renameEnabled', namingFields: 'namingFields', downloadDirectory: 'downloadDirectory' };
     const serverValue = key => {
       const value = serverValues[key];
       if (typeof value === 'boolean') return t(value ? 'on' : 'off');
@@ -740,7 +639,6 @@ window.__ModuleLoader__.load({ id: 'dsh-academic-web-proxy', factory(require) {
     const toolKey = toolStatus && Object.hasOwn(toolKeys, toolStatus.mode) ? toolKeys[toolStatus.mode] : null;
     const toolPrefix = ['browser_', 'dsh_browser_'].includes(toolStatus?.prefix) ? toolStatus.prefix : null;
     const preview = filenamePreview({ title: t('exampleTitle'), author: t('exampleAuthor'), year: '2025', venue: t('exampleVenue'), platform: 'Example.org' }, state.settings.namingFields, t('originalFilename'));
-    const invalidFolder = normalizeAutoDownloadFolder(state.settings.autoDownloadFolder) === null;
     const saveNotice = state.saveState === 'conflict' ? t('conflict') : state.saveState === 'review' ? t('review') : state.saveState === 'error' ? t('saveFailed') : t(state.saveState);
     const template = (field, label, example) => h('div', { key: field },
       h('label', { className: 'dsh-awp-field', htmlFor: id(field) }, t(label)),
@@ -767,36 +665,20 @@ window.__ModuleLoader__.load({ id: 'dsh-academic-web-proxy', factory(require) {
       serverValues ? h('details', { className: 'dsh-awp-notice', open: true },
         h('summary', { className: 'dsh-awp-summary' }, t('serverValues')),
         h('dl', { className: 'dsh-awp-defs' }, FIELDS.flatMap(key => [
-          h('dt', { key: key + '-label' }, t(fieldNames[key])),
+           h('dt', { key: key + '-label' }, t(fieldNames[key] || key)),
           h('dd', { key }, serverValue(key)),
         ]))) : null,
       card('global', t('enabled'), toggle('enabled', t('enabled'), t('enabledHint'))),
-      card('browser', t('browserTarget'), h('label', { htmlFor: id('browserTarget') }, t('browserTarget')),
-        h('select', { id: id('browserTarget'), className: 'dsh-awp-input', value: state.settings.browserTarget, onChange: event => controller.edit('browserTarget', event.target.value) }, TARGETS.map(target => h('option', {value: target, key: target}, t(target)))),
-        hint(t('surfaceHelp')), hint(t(['dsh','sidebar'].includes(state.settings.browserTarget) ? 'panelHelp' : state.settings.browserTarget === 'electron' ? 'electronHelp' : 'existingHelp')),
-        h('label', {htmlFor:id('requestId')}, t('surfaceId')), h('input', {id:id('requestId'), className:'dsh-awp-input', value:state.requestId, autoComplete:'off', spellCheck:false, maxLength:64, onChange:event => controller.setRequestId(event.target.value)}),
-        h('div', {className:'dsh-awp-actions'}, (['dsh','sidebar'].includes(state.settings.browserTarget) ? [['sidebar-link','openSurface']] : [['pairing','pair'],['disconnect','disconnect']]).map(([action,label]) => button(t(label), () => controller.surfaceAction(action), {key:action, disabled:!state.settings.enabled || state.saveState !== 'saved' || state.surfaceBusy || !/^[a-f0-9]{32}$/.test(state.requestId)}))),
-        state.surfaceNote ? hint(t(state.surfaceNote), {role:'status'}) : null,
-        state.pairingCode ? h('div', null, hint(t('secretHint')), h('output', {className:'dsh-awp-code'}, state.pairingCode)) : null,
-        state.pairingCode && state.pairingPage ? h('div', null, h('label', {htmlFor:id('pairingPage')}, language === 'en-US' ? 'Page to open manually in the selected browser' : language === 'zh-TW' ? '請在所選瀏覽器手動開啟的網址' : '请在所选浏览器手动打开的网址'), h('input', {id:id('pairingPage'),type:'text',className:'dsh-awp-input',readOnly:true,value:state.pairingPage})) : null,
-        state.panelUrl ? h('iframe', {src:state.panelUrl, title:t('dsh'), sandbox:'allow-scripts allow-forms', referrerPolicy:'no-referrer', style:{width:'100%',height:420,border:'1px solid currentColor'}}) : null,
-        state.panelUrl || state.pairingCode ? button(t('surfaceClose'), () => controller.clearSurface()) : null),
-      card('downloads', t('downloads'), toggle('autoDownloadEnabled', t('autoDownloadEnabled'), t('autoDownloadHint')),
+      card('collection', t('collection'), toggle('autoDownloadEnabled', t('autoDownloadEnabled'), t('autoHelp')),
         h('label', { className: 'dsh-awp-field', htmlFor: id('autoDownloadFolder') }, t('autoDownloadFolder')),
-        h('input', { id: id('autoDownloadFolder'), className: 'dsh-awp-input', type: 'text', value: state.settings.autoDownloadFolder,
-          autoComplete: 'off', autoCapitalize: 'none', spellCheck: false, 'aria-invalid': invalidFolder,
-          'aria-describedby': id('autoDownloadFolder-help') + (invalidFolder ? ' ' + id('autoDownloadFolder-error') : ''),
-          onChange: event => controller.edit('autoDownloadFolder', event.target.value) }),
-        hint(t('autoDownloadFolderHint'), { id: id('autoDownloadFolder-help') }),
-        invalidFolder ? h('p', { className: 'dsh-awp-error', id: id('autoDownloadFolder-error'), role: 'alert' }, t('invalidAutoDownloadFolder')) : null,
+        h('input', { className: 'dsh-awp-input', id: id('autoDownloadFolder'), value: state.settings.autoDownloadFolder, type: 'text', autoComplete: 'off', 'aria-describedby': id('folderHelp'), onChange: event => controller.edit('autoDownloadFolder', event.target.value) }), hint(t('folderHelp'), { id: id('folderHelp') }),
+        toggle('allowSkipBlockedPage', t('allowSkipBlockedPage'), t('skipHelp'))),
+      card('naming', t('naming'), toggle('renameEnabled', t('renameEnabled'), t('renameHint')),
         h('label', { className: 'dsh-awp-field', htmlFor: id('downloadDirectory') }, t('downloadDirectory')),
         h('input', { id: id('downloadDirectory'), className: 'dsh-awp-input', type: 'text', value: state.settings.downloadDirectory,
           autoComplete: 'off', autoCapitalize: 'none', spellCheck: false, 'aria-describedby': id('downloadDirectory-help'),
           onChange: event => controller.edit('downloadDirectory', event.target.value) }),
         hint(t('downloadDirectoryHint'), { id: id('downloadDirectory-help') }),
-        hint(t('downloadHumanHint')), hint(t('downloadResumeHint')),
-        toggle('allowSkipBlockedPage', t('allowSkipBlockedPage'), t('allowSkipBlockedPageHint'))),
-      card('naming', t('naming'), toggle('renameEnabled', t('renameEnabled'), t('renameHint')),
         h('fieldset', { className: 'dsh-awp-naming-fields', 'aria-describedby': id('naming-help') },
           h('legend', { className: 'dsh-awp-field' }, t('namingFields')),
           hint(t('namingHint'), { id: id('naming-help') }),
@@ -864,26 +746,7 @@ window.__ModuleLoader__.load({ id: 'dsh-academic-web-proxy', factory(require) {
   }
 
   function apply(ctx) {
-    let sidebarScope;
-    const sidebar = () => {
-      const scope = sidebarScope, sessionId = scope?.sidebarRight?.mounted?.getSnapshot?.();
-      const active = () => Boolean(scope && scope === sidebarScope && typeof sessionId === 'string' && sessionId && scope.sidebarRight.mounted.getSnapshot() === sessionId && scope.sidebarRightTabs.get('browser')?.id === '@deepseek-ai/dsh-client-ui-sidebar-browser');
-      return {sessionId, active, open: url => { if (!active()) throw new Error(); scope.sidebarRight.openTab('browser', {params:{url}}); }};
-    };
-    const controller = createSettingsController({sidebar});
-    ctx.inject?.(['sidebarRight','sidebarRightTabs'], scope => {
-      sidebarScope = scope;
-      scope.effect(() => () => { if (sidebarScope === scope) sidebarScope = null; });
-      const label = () => ctx.locale.bind(NS)('nav');
-      scope.effect(() => scope.sidebarRightTabs.register({id:NAME, kind:'academic-proxy', title:label, guide:[{id:'academic',order:65,title:label}]}));
-      scope.effect(() => scope.slots.inject('sidebar.right.pane.tab', () => scope.slots.register({name:'sidebar.right.pane.tab',key:NAME,inject:sessionId => ({sessionId})}, function SidebarEntry({sessionId}) {
-        const [value,setValue] = React.useState(''), [note,setNote] = React.useState('');
-        const [state,setState] = React.useState(controller.getState);
-        React.useEffect(() => { const off = controller.subscribe(setState); controller.start(); setState(controller.getState()); return off; }, []);
-        const t = translate(state.settings?.language || 'zh-CN');
-        return h('section', {className:'dsh-awp'}, h('label', null, t('surfaceId'), h('input',{value,autoComplete:'off',spellCheck:false,maxLength:64,onChange:event=>setValue(event.target.value.trim())})), h('button',{type:'button',disabled:!state.settings?.enabled || state.settings.browserTarget !== 'sidebar' || state.surfaceBusy || !/^[a-f0-9]{32}$/.test(value),onClick:async()=>{ const position=sidebar(); if (!position.active() || position.sessionId !== sessionId) {setNote('sidebarUnavailable');return;} controller.setRequestId(value); const ok=await controller.surfaceAction('sidebar-link',position);setNote(ok?'surfaceSent':'surfaceFailure');}},t('openSurface')), h('p', {role:'status'}, t(note || 'panelHelp')));
-      })));
-    });
+    const controller = createSettingsController();
     ctx.effect(() => ctx.locale.register(NS, { ...DICTIONARIES, zh, en }), NAME + ': locale');
     ctx.effect(() => {
       const beforeUnload = event => {
@@ -893,23 +756,15 @@ window.__ModuleLoader__.load({ id: 'dsh-academic-web-proxy', factory(require) {
       return () => { window.removeEventListener('beforeunload', beforeUnload); controller.dispose(); };
     }, NAME + ': state and requests');
     const t = ctx.locale.bind(NS);
-    ctx.slots.inject('settings.section', () => {
-      let dispose;
-      const register = () => {
-        dispose?.();
-        dispose = ctx.slots.register({
-          name: 'settings.section', id: NAME, order: 65, label: t('nav'), locale: NS,
-          inject: () => ({ controller }),
-        }, SettingsRoot);
-      };
-      register();
-      const unsubscribe = ctx.on('locale/change', register);
-      return () => { unsubscribe(); dispose(); };
-    });
+    // slots.inject and its registration belong to the Cordis effect scope and dispose together.
+    ctx.slots.inject('settings.section', () => ctx.slots.register({
+      name: 'settings.section', id: NAME, order: 65, label: t('nav'), locale: NS,
+      inject: () => ({ controller, t }),
+    }, SettingsRoot));
   }
 
   module.exports = { name: NAME, inject: ['slots', 'locale'], apply,
     // Dependency-free entry points for exercising the same controller used by the page.
-    createSettingsController, normalizeHostname, normalizeNamingFields, normalizeAutoDownloadFolder, filenamePreview, displayUrl };
+    createSettingsController, normalizeHostname, normalizeNamingFields, filenamePreview, displayUrl };
   return module.exports;
 }});

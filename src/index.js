@@ -1,51 +1,63 @@
 import { defineTool } from '@deepseek-ai/dsh-tools';
 import { SettingsStore } from './settings.js';
+import { DesktopBridge } from './desktop-bridge.js';
+import { ProxyMonitor } from './monitor.js';
 import { PaperDownloadMonitor } from './download-monitor.js';
-import { registerFirstPartyTools } from './first-party-tools.js';
-import { createNativeHub } from './native-hub.js';
-import { createPanelRequests, pickTarget } from './native-surfaces.js';
+import { registerAcademicTools } from './tools.js';
+import { prepareWorkspaceSave } from './workspace-save.js';
 import { createHandlers, installRoutes } from './routes.js';
-import { resolveSettingsPath } from './host-context.js';
+import { resolveSettingsPath, resolveWebUrl } from './host-context.js';
+import { browserToolStatus, observeBrowserTools } from './browser-tools.js';
 
 export const name = 'dsh-academic-web-proxy';
 export const inject = ['tools', 'systemPrompt', 'profileContext'];
 
 export function apply(ctx) {
   const store = new SettingsStore({ filePath: resolveSettingsPath(ctx) });
-  const hub = createNativeHub();
-  const panels = createPanelRequests();
-  let collectionHolds = 0;
-  let disposed = false;
-  const settings = () => store.get();
-  const downloads = new PaperDownloadMonitor({ settings, allowed: () => !disposed && collectionHolds === 0 });
-  let fingerprint;
-  const monitor = {
-    get disposed() { return disposed; }, get restricted() { return disposed || !settings().enabled; },
-    configure() {
-      const value = settings();
-      const next = JSON.stringify([value.enabled, pickTarget(value), value.loginUrlScheme, value.proxiedUrlScheme, value.useDefaultHostnames, value.customHostnames]);
-      if (fingerprint !== undefined && next !== fingerprint) { hub.revokeAll(); panels.clear(); }
-      fingerprint = next;
-    },
-    status() { const value = settings(); return { mode: value.enabled ? 'first-party' : 'disabled', target: pickTarget(value), firstParty: true, pending: [], renaming: downloads.status() }; },
-    async tick() {}, async present() { return { presented: false, reason: 'use-the-original-authorized-tab' }; },
-  };
+  let server;
+  let fileServices;
+  let browserMetadata;
+  ctx.inject(['browser'], available => available.effect(() => {
+    const service = available.browser;
+    browserMetadata = service;
+    return () => { if (browserMetadata === service) browserMetadata = undefined; };
+  }));
+  ctx.inject(['workingDirectory', 'sandboxPolicy', 'fs'], available => available.effect(() => {
+    fileServices = available;
+    return () => { if (fileServices === available) fileServices = undefined; };
+  }));
+  ctx.inject(['webServer'], web => web.effect(() => {
+    server = web.webServer;
+    return () => { server = undefined; };
+  }));
+  let collecting = 0;
+  const downloads = new PaperDownloadMonitor({ settings: () => store.get(), allowed: () => !monitor.restricted && collecting === 0 });
+  const monitor = new ProxyMonitor({ bridge: new DesktopBridge({ profileUrl: () => resolveWebUrl(server), requireProfile: true }), settings: () => store.get(), downloads });
   const ready = store.load().then(() => { monitor.configure(); downloads.configure(); });
-  ready.catch(() => ctx.logger?.warn?.('dsh-academic-web-proxy: settings unavailable.'));
+  ready.catch(() => ctx.logger?.warn?.('dsh-academic-web-proxy: settings unavailable; automatic proxy remains stopped.'));
+  let disposed = false;
   ctx.effect(() => {
-    void ready.then(() => { if (!disposed) downloads.start(); }).catch(() => {});
-    return async () => { disposed = true; panels.dispose(); await Promise.all([hub.dispose(), downloads.stop()]); };
+    void ready.then(() => { if (!disposed) { downloads.start(); monitor.start(); } }).catch(() => {});
+    return async () => { disposed = true; await Promise.all([monitor.stop(), downloads.stop()]); };
   });
-  installRoutes(ctx, createHandlers({ store, monitor, downloads, ready, hub, panels }));
-  const duringCollection = async operation => {
-    collectionHolds++;
-    try { await downloads.flight; return await operation(); }
-    finally { collectionHolds--; }
+  installRoutes(ctx, createHandlers({ store, monitor, downloads, ready, browserStatus: () => browserToolStatus(ctx) }));
+  const pauseRenamer = async () => {
+    collecting++;
+    await downloads.flight?.catch(() => {});
+    return () => { collecting--; };
   };
-  registerFirstPartyTools(ctx, { monitor, downloads, settings, ready, hub, panels, defineTool, duringCollection });
+  registerAcademicTools(ctx, { monitor, downloads, settings: () => store.get(), ready, defineTool, pauseRenamer, active: () => !disposed, getBrowser: () => browserMetadata,
+    prepareSave: (_ctx, exec, config, paper, current) => {
+      const services = fileServices;
+      return services ? prepareWorkspaceSave(services, exec, config, paper, () => current() && fileServices === services)
+        : { ready: false, reason: 'workspace-services-unavailable' };
+    },
+  });
+
+  observeBrowserTools(ctx, monitor, ready);
 
   ctx.systemPrompt.section({
     name: 'tool:dsh-academic-web-proxy', order: 155,
-    text: 'Academic proxy: use only the four academic_proxy tools and the user-selected first-party surface. A request ID is not an opened page. For pairing-required, give the public request ID to the user, who redeems it in plugin Settings and connects the chosen browser themselves. Never request, view, copy, or enter the private pairing code in chat or automate Settings. For manual-surface the user opens that request in the plugin panel; no page read or click is available. Never use another browser, switch profiles, create a replacement profile or replay a denied or uncertain action. On login or CAPTCHA stop in that original tab. Never enter credentials, simulate input, solve, retry or bypass a challenge. check({resume:true}) asks a real human and is not itself confirmation. For browse-only pass autoDownload:false. Inspect or click only actual article PDF controls; never direct-fetch or guess links. Report a workspace save only on a verified saved receipt, not on a click or viewer opening.',
+    text: 'Academic proxy 0.2.2: use only the selected task-owned standalone Electron or managed local Edge/Chrome. Never download in a DSH sidebar, switch carriers or change global settings. Legacy unverified carriers are browse-only. Click one visible article PDF control once; never fetch its URL, replay the click or operate native dialogs. At login or verification stop immediately in the SAME tab; never solve, simulate, retry or bypass. academic_proxy_check({resume:true}) requests a genuine human answer, not permission by itself. If awaiting-manual-save, show the target and message and STOP the paper task including later papers. Do not close the dialog or infer a reply. On a later human request to continue, use academic_proxy_check({resume:true}); only the file receipt proves saving. Explicit abandonment ends this item unsaved.',
   });
 }

@@ -1,7 +1,7 @@
 {
   "name": "dsh-academic-web-proxy",
-  "version": "0.3.0",
-  "description": "First-party academic browsing for DSH: task-bound browser pairing, human verification handoff, and verified PDF collection",
+  "version": "0.2.2",
+  "description": "Task-scoped academic proxy, human verification handoff and verified workspace PDF collection for DeepSeek Harness",
   "type": "module",
   "main": "./src/index.js",
   "exports": {
@@ -12,8 +12,6 @@
   },
   "files": [
     "src",
-    "browser-kit",
-    "electron",
     "client.js",
     "cordis.patch.yml",
     "README.md",
@@ -31,7 +29,13 @@
     "@deepseek-ai/cordis": "^4.0.4",
     "@deepseek-ai/dsh-scope": ">=0.2.0-rc.2 <0.3.0 || 0.2.1-rc.2 || 0.2.2-rc.5",
     "@deepseek-ai/dsh-system-prompt": ">=0.2.0-rc.2 <0.3.0 || 0.2.1-rc.2 || 0.2.2-rc.5",
-    "@deepseek-ai/dsh-tools": ">=0.2.0-rc.2 <0.3.0 || 0.2.1-rc.2 || 0.2.2-rc.5"
+    "@deepseek-ai/dsh-tools": ">=0.2.0-rc.2 <0.3.0 || 0.2.1-rc.2 || 0.2.2-rc.5",
+    "dsh-builtin-browser": "0.3.x || 0.4.15 || 1.2.1 || 1.2.2"
+  },
+  "peerDependenciesMeta": {
+    "dsh-builtin-browser": {
+      "optional": true
+    }
   },
   "scripts": {
     "test": "node --test --experimental-test-isolation=none test/*.test.js",

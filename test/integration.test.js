@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { DEFAULT_HOSTNAMES } from '../src/default-hostnames.js';
 import { createHandlers, installRoutes } from '../src/routes.js';
-import { registerFirstPartyTools } from '../src/first-party-tools.js';
+import { registerAcademicTools } from '../src/tools.js';
 import { defineTool } from '@deepseek-ai/dsh-tools';
 import { DEFAULT_SETTINGS } from '../src/settings.js';
 import { apply, inject } from '../src/index.js';
@@ -17,10 +17,9 @@ test('default domains exactly match the public hostname fixture', async () => {
 
 test('tools compile against the actual installed DSH SDK and render output', async () => {
   const definitions = [];
-  registerFirstPartyTools({ tools: { get: name => definitions.find(definition => definition.name === name), register: definition => definitions.push(definition) } }, {
+  registerAcademicTools({ tools: { get: name => definitions.find(definition => definition.name === name), register: definition => definitions.push(definition) } }, {
     monitor: { status: () => ({ mode: 'unconfigured', pending: [] }) },
     settings: () => DEFAULT_SETTINGS,
-    hub: {}, panels: {}, downloads: {status: () => ({enabled:false})},
     defineTool,
   });
   assert.deepEqual(definitions.map(tool => tool.name), ['academic_proxy_status', 'academic_proxy_open', 'academic_proxy_check', 'academic_proxy_download']);
@@ -28,7 +27,7 @@ test('tools compile against the actual installed DSH SDK and render output', asy
     assert.equal(definition.parameters.type, 'object');
     assert.equal(definition.output.render({}, { status: 'ready' })[0].type, 'text');
   }
-  const result = await definitions[0].execute({}, {agent:{id:'test',session:{id:'test'}}, signal:new AbortController().signal});
+  const result = await definitions[0].execute({}, {});
   assert.equal(result.configured, false);
   await assert.rejects(definitions[1].execute({}, {}));
 });
@@ -148,7 +147,6 @@ test('the exported plugin mounts with real SDK tools and host-owned services', a
     const settings = await (await routes.find(route => route.path.endsWith('/settings')).fetch(request(undefined, 'GET'))).json();
     assert.equal(settings.settings.loginUrlScheme, '');
     assert.equal(definitions.length, 4);
-    assert.deepEqual(observers, []);
-    assert.deepEqual(routes.map(route => route.path.split('/').at(-1)), ['settings','status','present','pairing','disconnect','sidebar-link']);
+    assert.equal(observers[0][0], 'tools/execute');
   } finally { for (const dispose of disposers.reverse()) await dispose(); }
 });

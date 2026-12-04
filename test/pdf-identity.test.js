@@ -4,7 +4,7 @@ import fs from 'node:fs/promises';
 import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { PDFDocument, PDFName, PDFNumber } from 'pdf-lib';
-import { parsePdfIdentityBytes, readPdfIdentity } from '../src/pdf-identity.js';
+import { readPdfIdentity } from '../src/pdf-identity.js';
 
 const TEMP_ROOT = resolve(fileURLToPath(new URL('./tmp/', import.meta.url)));
 
@@ -64,13 +64,6 @@ test('supports cross-reference streams and preserves absent metadata as empty st
   const write = await fixture(t);
   const path = await write(await pdf(() => {}, true));
   assert.deepEqual(await readPdfIdentity(path), { title: '', author: '', doi: '' });
-});
-
-test('bounded byte parser derives identity from supplied bytes alone', async () => {
-  const bytes = await pdf(document => document.setTitle('A synthetic byte-authorized document'));
-  assert.equal((await parsePdfIdentityBytes(Uint8Array.from(bytes))).title, 'A synthetic byte-authorized document');
-  await assert.rejects(parsePdfIdentityBytes(bytes, { maxBytes: bytes.length - 1 }), { code: 'PDF_TOO_LARGE' });
-  await assert.rejects(parsePdfIdentityBytes('not bytes'), { code: 'PDF_INVALID_ARGUMENT' });
 });
 
 test('does not select a DOI when PDF Info mentions different identifiers', async t => {

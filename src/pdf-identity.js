@@ -88,22 +88,6 @@ function metadataDoi(subject, keywords) {
   return found.size === 1 ? [...found][0] : '';
 }
 
-export async function parsePdfIdentityBytes(input, { maxBytes = DEFAULT_MAX_BYTES } = {}) {
-  if (!(input instanceof Uint8Array) || !Number.isSafeInteger(maxBytes) || maxBytes < 1 || maxBytes > bufferConstants.MAX_LENGTH) fail('PDF_INVALID_ARGUMENT');
-  if (input.byteLength > maxBytes) fail('PDF_TOO_LARGE');
-  const bytes = Buffer.isBuffer(input) ? input : Buffer.from(input);
-  checkEnvelope(bytes);
-  try {
-    const document = await PDFDocument.load(bytes, { ignoreEncryption: false, updateMetadata: false, throwOnInvalidObject: true });
-    if (document.isEncrypted) fail('PDF_ENCRYPTED');
-    if (document.getPageCount() < 1) fail('PDF_INVALID');
-    return { title: text(document.getTitle()), author: text(document.getAuthor()), doi: metadataDoi(text(document.getSubject()), text(document.getKeywords())) };
-  } catch (error) {
-    if (error instanceof PdfIdentityError) throw error;
-    fail(error instanceof EncryptedPDFError || error?.message === ENCRYPTED_ERROR_MESSAGE ? 'PDF_ENCRYPTED' : 'PDF_INVALID');
-  }
-}
-
 /**
  * Read only the selected PDF's Info metadata. Empty fields remain empty; dates
  * are never treated as publication years. This is an identity check, not a
@@ -138,7 +122,7 @@ export async function readPdfIdentity(path, { maxBytes = DEFAULT_MAX_BYTES } = {
     const extra = await handle.read(Buffer.alloc(1), 0, 1, position);
     if (extra.bytesRead !== 0) fail('PDF_FILE_CHANGED');
     await checkUnchanged(path, handle, before);
-    const identity = await parsePdfIdentityBytes(bytes, { maxBytes });
+    const identity = await identifyPdfBytes(bytes, maxBytes);
     await checkUnchanged(path, handle, before);
     return identity;
   } catch (error) {
@@ -147,5 +131,20 @@ export async function readPdfIdentity(path, { maxBytes = DEFAULT_MAX_BYTES } = {
     fail(error?.code === 'ELOOP' ? 'PDF_UNSAFE_FILE' : 'PDF_READ_FAILED');
   } finally {
     if (handle) await handle.close().catch(() => {});
+  }
+}
+
+export async function identifyPdfBytes(bytes, maxBytes = DEFAULT_MAX_BYTES) {
+  if (!(bytes instanceof Uint8Array) || !Number.isSafeInteger(maxBytes) || maxBytes < 1) fail('PDF_INVALID_ARGUMENT');
+  if (bytes.length > maxBytes) fail('PDF_TOO_LARGE');
+  checkEnvelope(Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength));
+  try {
+    const document = await PDFDocument.load(bytes, { ignoreEncryption: false, updateMetadata: false, throwOnInvalidObject: true });
+    if (document.isEncrypted) fail('PDF_ENCRYPTED');
+    if (document.getPageCount() < 1) fail('PDF_INVALID');
+    return { title: text(document.getTitle()), author: text(document.getAuthor()), doi: metadataDoi(text(document.getSubject()), text(document.getKeywords())) };
+  } catch (error) {
+    if (error instanceof PdfIdentityError) throw error;
+    fail(error instanceof EncryptedPDFError || error?.message === ENCRYPTED_ERROR_MESSAGE ? 'PDF_ENCRYPTED' : 'PDF_INVALID');
   }
 }
