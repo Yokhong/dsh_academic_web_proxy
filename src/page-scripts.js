@@ -15,9 +15,12 @@ export function inspectPage() {
   const loginHeading = /(?:^|\b)(?:sign in|log in|login|authentication required|institutional access|single sign.on)(?:\b|$)|统一身份认证|用户登录|用戶登入|身份验证|身份驗證/iu.test(`${title}\n${[...document.querySelectorAll('h1,h2,[role="heading"]')].map(n => n.textContent).join(' ')}`);
   const loginControls = [...document.querySelectorAll('form input:not([type="hidden"]),button,a,[role="button"]')].some(node => visible(node) && (node.matches('input') || /sign in|log in|login|continue|institution|登录|登入|继续|繼續/iu.test(node.textContent ?? '')));
   const article = document.querySelector('article,[class*="abstract"],[id="abstract"]');
+  // An identity provider can be redirecting before its form is mounted.
+  const authorization = /\/(?:oauth2?|oidc|openid-connect)\/(?:v\d+(?:\.\d+)?\/)?(?:authorize|auth)\/?$/iu.test(location.pathname || '')
+    && new URLSearchParams(location.search || '').has('client_id');
   let kind = 'ready';
   if (challengeNode || challengeHeading || challengeText && text.length < 18000) kind = 'challenge';
-  else if (password || loginHeading && loginControls && !article) kind = 'login';
+  else if (authorization || password || loginHeading && loginControls && !article) kind = 'login';
   return { url: location.href, title, kind, readyState: document.readyState };
 }
 

@@ -178,6 +178,16 @@ test('human confirmation cannot certify a missing, malformed or unrelated-file r
   }
   fixture.state.late = savedFile; assert.equal((await fixture.run('check',{resume:true})).method,'human-confirmed-file'); assert.equal(fixture.state.clicks,1);
 });
+test('language-specific verification messages keep the item paused, with no raw local diagnostics or new clicks', async () => {
+  for (const [language, hint] of [['zh-CN',/无法从元数据/],['zh-TW',/無法從中繼資料/],['en-US',/first page/]]) {
+    const fixture = browserFixture({reply:card=>choice(card,0),late:{saved:false, reason:'paper-identity-missing', path:'private-placeholder'}});
+    fixture.config.language=language;
+    const result=await fixture.run('download');
+    assert.equal(result.status,'awaiting-manual-save'); assert.equal(result.reason,'paper-identity-missing');
+    assert.match(result.message,hint); assert.doesNotMatch(JSON.stringify(result),/private-placeholder/);
+    assert.equal((await fixture.run('download')).saved,false); assert.equal(fixture.state.clicks,1);
+  }
+});
 test('auto-save needs no card; an unavailable card, uncertain click or later choice is not success', async () => {
   const direct = browserFixture({ receipt: savedFile, reply: () => assert.fail('unexpected question') }); assert.equal((await direct.run('download')).saved, true); assert.equal(direct.state.cards, undefined);
   const missing = browserFixture(); const manual = await missing.run('download'); assert.equal(manual.humanRequired,true); assert.match(manual.message,/确认卡/u); assert.equal(missing.state.clicks, 1);

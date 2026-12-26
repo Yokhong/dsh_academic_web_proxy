@@ -15,6 +15,8 @@ export function matchPaper(identityInfo, papers) {
   const title = titleKey(identityInfo?.title);
   const matches = papers.filter(paper => {
     const paperDoi = doiKey(paper.doi);
+    // Body text can mention other research. Never use a header DOI or title alone.
+    if (identityInfo?.source === 'first-page') return Boolean(doi && title && doi === paperDoi && title === titleKey(paper.title));
     if (doi && paperDoi) return doi === paperDoi && (!title || !paper.title || title === titleKey(paper.title));
     return title.length >= 12 && !['introduction', 'bibliography', 'supplementaryinformation', 'supplementarymaterial', 'supportinginformation'].includes(title) && title === titleKey(paper.title);
   });

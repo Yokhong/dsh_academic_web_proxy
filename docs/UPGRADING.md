@@ -1,4 +1,8 @@
-# Upgrading to 0.2.2 / 升级和回退
+# Upgrading to 0.2.3 / 升级和回退
+
+The 0.2.3 update keeps the 0.2.2 settings format. Finish outstanding manual handoffs before updating. Install the verified 0.2.3 archive with DSH Plugin Manager. Follow any restart instruction. A first use with browser 1.3.1 does not require a warm-up page. To roll back, install the trusted 0.2.2 archive if compatible with your host. No settings reset is needed.
+
+## Earlier 0.2.2 migration notes
 
 1. Back up the current profile’s plugin settings privately. Never commit the backup. Install the verified 0.2.2 archive through the plugin manager. Enable the community `dsh-builtin-browser` separately; do not grant a version exemption to force incompatible software.
 2. 0.2.2 reads the original version-1 settings envelope. Missing 0.1 naming/language fields get defaults, and existing 0.2.1 templates, domains, language and naming preferences are retained. Recognized inline workspace preferences can be read without rewriting the file; a historical browser-target field is not reactivated.

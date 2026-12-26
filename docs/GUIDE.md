@@ -20,7 +20,11 @@ Select **standalone Electron**, **local Edge** or **local Chrome** in the commun
 | --- | --- |
 | `saved: true` with relative path, byte count and SHA-256 | Open that file in the workspace. |
 | `human-required` | Complete the check yourself in the original tab. |
-| `window-unavailable` | Read the reason. `sidebar-unsupported` means the current selection is the sidebar; `task-window-unverified` means the selected tab could not be bound to the chosen independent window. Choose a supported window yourself and use a fresh task. No retry or automatic switch is performed. |
+| `verification: on-use` | No successful session proof yet. Start with `academic_proxy_open`; do not warm up another browser. |
+| `browser-tools-ready` | No navigation or click yet. The assistant can continue that call once on the next tool step, with the same arguments. |
+| `browser-tools-unavailable` | Required tools are unavailable or restricted. `execute-gate-off` is a page script permission, not a carrier issue. No setting is changed. |
+| `window-unavailable` | `sidebar-unsupported` means an unsupported window was selected. `task-window-unverified` means a live, task-owned tab could not be established; inspect the task and tab. `task-window-lost` means an action was already dispatched. Do not reopen or click again. |
+| `paper-identity-missing` / `paper-not-matched` | A file exists but could not be identified or matched. Only a prominent first-page title **and** an explicit matching DOI can replace absent Info identity. Do not retry the download. |
 | `awaiting-manual-save` | Save in the existing dialog/viewer to the target shown on the card, then choose **Saved — verify the file**. Only new files in that target are rechecked. The card never triggers another click. |
 | `manual-file-not-verified`, no answer or closed card | The task stays paused. Check the destination and file before requesting another confirmation. Explicitly choosing **Abandon this save** ends only this item as unsaved. |
 | `manual-save` before a click | A prerequisite was not met. Read the reason; there may not be a download dialog. |

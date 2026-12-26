@@ -200,7 +200,7 @@ test('check identifies login and challenge pages with one inspection and no auto
     const page = readyPage({ kind });
     const h = harness([inspected(page)]);
     const result = await h.run('academic_proxy_check');
-    assert.deepEqual(result.page, page);
+    assert.deepEqual(result.page, kind === 'ready' ? page : { kind });
     assert.equal(result.humanRequired, kind !== 'ready');
     assert.equal(h.monitor.ticks, 1);
     assert.deepEqual(h.calls.map(call => call.name), ['browser_execute']);
@@ -378,7 +378,7 @@ function element({ id = '', tag = 'BUTTON', label = '', attributes = {}, visible
   return node;
 }
 
-function inspectDom({ text = '', title = '', passwords = [], headings = [], controls = [], challenges = [], article = null, readyState = 'complete' } = {}) {
+function inspectDom({ text = '', title = '', passwords = [], headings = [], controls = [], challenges = [], article = null, readyState = 'complete', href = ARTICLE_URL } = {}) {
   const document = {
     body: { innerText: text }, title, readyState,
     querySelector: () => article,
@@ -391,13 +391,15 @@ function inspectDom({ text = '', title = '', passwords = [], headings = [], cont
     },
   };
   return runInNewContext(INSPECT_PAGE_SCRIPT, {
-    document, location: { href: ARTICLE_URL },
+    document, location: new URL(href), URLSearchParams,
     getComputedStyle: node => ({ display: 'block', visibility: 'visible', ...node.style }),
     fetch: () => { throw new Error('network use is forbidden'); },
   });
 }
 
 test('serialized inspection classifies visible login and OTP controls without reading their values', () => {
+  assert.equal(inspectDom({ href: 'https://login.example.org/oauth2/v2.0/authorize?client_id=demo', readyState: 'loading' }).kind, 'login');
+  assert.equal(inspectDom({ href: 'https://journals.example.org/abstract?client_id=demo' }).kind, 'ready');
   for (const password of [element({ tag: 'INPUT' }), element({ tag: 'INPUT', attributes: { autocomplete: 'one-time-code' } })]) {
     const result = inspectDom({ passwords: [password] });
     assert.equal(result.kind, 'login');
@@ -490,12 +492,13 @@ test('duplicate IDs use distinct structural selectors; inert parents cannot prov
 
 
 test('login inspection stops immediately without marking or binding the blocked page', async () => {
-  const page = readyPage({ kind: 'login' });
+  const page = readyPage({ kind: 'login', title: 'Example private title', url: 'https://login.example.org/?state=transient' });
   const environment = harness([inspected(page)]);
   environment.monitor.trackCurrent = async () => { throw new Error('blocked pages must not be tracked'); };
   const result = await environment.run('academic_proxy_check');
   assert.equal(result.humanRequired, true);
-  assert.deepEqual(result.page, page);
+  assert.deepEqual(result.page, { kind: 'login' });
+  assert.doesNotMatch(JSON.stringify(result), /transient|private title|login\.example/);
   assert.equal(environment.calls.length, 1);
 });
 

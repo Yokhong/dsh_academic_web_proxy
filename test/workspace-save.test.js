@@ -61,6 +61,33 @@ test('default folder is created on preparation and only stable matching bytes pr
   const receipt = await handle.collect(); assert.deepEqual(receipt, { saved: true, status: 'saved', relativePath: 'download_reference/example-paper.pdf', bytes: bytes.length, sha256: digest(bytes) });
   assert.deepEqual(await readFile(file), bytes); assert.equal((await handle.collect()).saved, false);
 });
+test('missing Info: manual recheck verifies a real new PDF, and a separate source uses the requested name', async context => {
+  const doc = await PDFDocument.create({ updateMetadata:false }), page = doc.addPage([700,900]);
+  page.drawText(paper.title,{x:40,y:770,size:18});
+  page.drawText(`https://doi.org/${paper.doi}`,{x:40,y:825,size:9});
+  const data = Buffer.from(await doc.save());
+  for (const manual of [true,false]) {
+    const env = await fixture(context), source = path.join(env.root,'incoming');
+    await mkdir(source);
+    const handle = await env.prepare({downloadDirectory:source, renameEnabled:true, namingFields:['title']},160);
+    if (manual) assert.equal((await handle.collect()).reason,'no-completed-matching-file');
+    await writeFile(path.join(manual ? env.target : source,'new.pdf'),data);
+    const receipt = manual ? await handle.recheck(env.exec) : await handle.collect();
+    assert.equal(receipt.saved,true); assert.equal(receipt.sha256,digest(data));
+    assert.equal(receipt.relativePath,`download_reference/${manual ? 'new' : paper.title}.pdf`);
+    assert.deepEqual(await readFile(path.join(env.root,receipt.relativePath)),data);
+  }
+});
+
+test('save diagnostics distinguish missing, incomplete, invalid and unidentified files', async context => {
+  const doc=await PDFDocument.create({updateMetadata:false}); doc.addPage();
+  const env=await fixture(context), handle=await env.prepare({},90,{inProgressTimeout:100,confirmTimeout:160});
+  const file=path.join(env.target,'new.pdf');
+  assert.equal((await handle.collect()).reason,'no-completed-matching-file');
+  await writeFile(file,'partial'); assert.equal((await handle.recheck(env.exec)).reason,'pdf-incomplete');
+  await writeFile(file,'<html>not a PDF</html>'); assert.equal((await handle.recheck(env.exec)).reason,'pdf-invalid');
+  await writeFile(file,await doc.save()); assert.equal((await handle.recheck(env.exec)).reason,'paper-identity-missing');
+});
 test('a separate selected source is copied once to a custom destination without overwriting or renaming the source', async context => {
   const environment = await fixture(context), bytes = await pdf(), source = path.join(environment.root, 'incoming'), destination = path.join(environment.root, 'library', 'methods');
   await mkdir(source); await mkdir(destination, { recursive: true }); await writeFile(path.join(destination, 'original.pdf'), 'existing');

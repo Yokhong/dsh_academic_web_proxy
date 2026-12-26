@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.2.3 — independent-window startup and PDF identification
+
+- Prepare optional browser 1.3.1 tools through the host registry and distinguish a new task from an unverified window. Check the live task/session/tab after opening and before page actions. No warm-up page, carrier change or settings rewrite.
+- Distinguish permissions and lost sessions, recognize authorization redirects, and omit blocked-page URLs from academic handoff receipts. Retain same-tab confirmation and no replay.
+- Read a bounded first-page header locally when PDF Info lacks both title and DOI. Require both fields to match the article for fallback evidence and distinguish incomplete, unreadable, unidentified and mismatched downloads.
+- Add regression coverage for deferred registration, task isolation, handoffs and PDF verification. Add explicit DSH 0.3.0-rc.3 compatibility while keeping the 0.2.2 settings format.
+
 ## 0.2.2 — maintenance release based on v0.2.1
 
 - Return a JSON `null` reason for a healthy window selection so the status query also passes strict host output validation.

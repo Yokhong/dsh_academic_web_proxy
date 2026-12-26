@@ -92,7 +92,9 @@ export async function prepareWorkspaceSave(ctx, exec, settings, paper, current, 
           if (!key.endsWith('.pdf') || name.startsWith('.') || prior.get(base).has(key)) continue;
           if (lower.has(key + '.crdownload') || lower.has(key + '.part')) return { partial: true };
           const file = path.join(base, name), stat = await lstat(file, { bigint: true });
-          if (!stat.isFile() || stat.isSymbolicLink() || stat.nlink !== 1n || stat.size < 16n || stat.size > BigInt(cap)) return {};
+          if (!stat.isFile() || stat.isSymbolicLink() || stat.nlink !== 1n) reject();
+          if (stat.size > BigInt(cap)) throw new Error('pdf-too-large');
+          if (stat.size < 16n) return { partial: true };
           fresh.push({ base, name, file, sig: signature(stat) });
         }
       }
@@ -143,21 +145,30 @@ export async function prepareWorkspaceSave(ctx, exec, settings, paper, current, 
       busy = true; used = true; signal = next.signal;
       try {
         const start = Date.now(), normal = timing.timeout ?? 13000;
-        let deadline = start + (targetOnly ? (timing.confirmTimeout ?? 5500) : normal), last = '', since = 0;
+        let deadline = start + (targetOnly ? (timing.confirmTimeout ?? 5500) : normal), last = '', since = 0, unfinished = false;
         while (Date.now() <= deadline) {
           const { item, partial } = await candidate(targetOnly); const token = item && !partial ? `${item.file}\n${item.sig}` : '';
+          unfinished = Boolean(item || partial);
           if (!targetOnly && (partial || token && last && token !== last)) deadline = start + Math.max(normal, timing.inProgressTimeout ?? 45000);
           if (token && token === last && Date.now() - since >= (timing.stable ?? 2000)) {
             const raw = await backend.readBytes(await mapped(item.file, item.base), signal, cap), bytes = Buffer.from(raw);
-            if (signature(await lstat(item.file, { bigint: true })) !== item.sig || !matchPaper(await identifyPdfBytes(bytes), [paper])) return unsaved('paper-not-matched');
+            if (signature(await lstat(item.file, { bigint: true })) !== item.sig) return unsaved('file-changed');
+            const identity = await identifyPdfBytes(bytes);
+            if (!identity.title && !identity.doi) return unsaved('paper-identity-missing');
+            if (!matchPaper(identity, [paper])) return unsaved('paper-not-matched');
             const after = await candidate(targetOnly); if (after.partial || after.item?.file !== item.file || after.item.sig !== item.sig) return unsaved('file-changed');
             const receipt = await publish(item, bytes, targetOnly); finished = receipt.saved === true; return receipt;
           }
           if (token !== last) { last = token; since = Date.now(); }
           await delay(timing.poll ?? 350, undefined, { signal });
         }
-        return unsaved('no-completed-matching-file');
-      } catch (error) { signal.throwIfAborted(); return unsaved(error.message === 'ambiguous-new-files' ? error.message : 'file-not-verified'); }
+        return unsaved(unfinished ? 'pdf-incomplete' : 'no-completed-matching-file');
+      } catch (error) {
+        signal.throwIfAborted();
+        if (error.code === 'PDF_INVALID') return unsaved('pdf-invalid');
+        if (error.code === 'PDF_ENCRYPTED') return unsaved('pdf-encrypted');
+        return unsaved(['ambiguous-new-files', 'pdf-too-large'].includes(error.message) ? error.message : 'file-not-verified');
+      }
       finally { busy = false; }
     }
     return { ready: true, collect: () => observe(exec, false), recheck: next => observe(next, true) };

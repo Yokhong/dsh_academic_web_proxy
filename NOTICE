@@ -22,3 +22,9 @@ https://github.com/deepseek-ai/deepseek-harness
 Version 0.2 uses pdf-lib (MIT) as an installed dependency to read local PDF
 metadata. Its source and license are distributed by that dependency:
 https://github.com/Hopding/pdf-lib
+
+Version 0.2.3 also uses unpdf (MIT) and its PDF.js build (Apache-2.0) for
+local first-page text extraction. These are installed as a dependency;
+upstream license notices are in the dependency distribution.
+https://github.com/unjs/unpdf
+https://github.com/mozilla/pdf.js

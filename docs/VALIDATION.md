@@ -1,4 +1,8 @@
-# Validation: 0.2.2
+# Validation: 0.2.3
+
+The regression suite covers on-demand browser registration, frozen tool steps, one initial open, live session ownership, lost and foreign tabs, early login detection and withheld authentication URLs. Synthetic PDFs exercise local header extraction, missing and conflicting identity, refusal of ambiguous evidence, human-confirmed receipts and copy naming. Run `npm ci --ignore-scripts`, `npm run check` and `npm test` from the source root. No real account, downloads or settings are included. These checks do not certify institutional access, every PDF layout or a particular browser installation.
+
+## Historical results: 0.2.2
 
 Source baseline: the 50 files in the upstream v0.2.1 archive at commit `af48326f93a9751625e23cc4fc296827e9fdced4`. No other academic-proxy release was used as implementation input. Each row below ran the complete suite with the indicated SDK packages installed in isolation on Windows.
 

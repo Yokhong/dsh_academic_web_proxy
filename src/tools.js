@@ -5,7 +5,7 @@ import { INSPECT_PAGE_SCRIPT, DOWNLOAD_CANDIDATES_SCRIPT } from './page-scripts.
 import { extractPaperMetadata } from './paper-metadata.js';
 import { browserToolStatus, resolveBrowserTool } from './browser-tools.js';
 
-import { familyFor, dispatch, identityReader, sameTab, humanAnswer } from './task-browser.js';
+import { familyFor, dispatch, identityReader, sameTab, humanAnswer, isEmptyTask, prepareBrowser, browserRequirements } from './task-browser.js';
 import { createHandoff } from './handoff.js';
 import { prepareWorkspaceSave } from './workspace-save.js';
 import { createSaveNotice, validReceipt } from './save-notice.js';
@@ -58,16 +58,22 @@ export function registerAcademicTools(ctx, { monitor, downloads, settings, defin
     if (route.mode === 'unavailable') return null;
     return windows.tab(exec, await readIdentity(exec, url, route.mode === 'independent-window', allowBlank));
   };
-  async function verifyWindow(exec, { opening = false, allowLegacy = false } = {}) {
+  async function verifyWindow(exec, { opening = false, allowLegacy = false, prepare = false, click = false } = {}) {
     if (undriveable.has(exec.agent)) return windowFailure(undriveable.get(exec.agent));
     const route = windows.selection(exec);
     if (route.mode === 'unavailable' || (route.mode === 'legacy-browse-only' && !allowLegacy)) return windowFailure(route.reason);
     if (route.mode === 'legacy-browse-only') return null;
+    if (prepare) {
+      const pending = await prepareBrowser(ctx, exec, click);
+      if (pending) return pending;
+      if (!active() || windows.selection(exec).mode !== 'independent-window') return windowFailure('carrier-changed');
+    }
     try {
       if (!await identify(exec, undefined, opening)) return windowFailure('task-window-unverified');
     } catch (error) {
       exec.signal.throwIfAborted();
-      if (!opening || !/^(?:Error: )*dsh-builtin-browser: nothing is open in this task yet — call dsh_browser_open first\. Reading tools never start a browser\.$/u.test(error.message)) throw error;
+      if (!isEmptyTask(error)) throw error;
+      if (!opening) return windowFailure(prepare ? 'task-window-not-open' : 'task-window-lost');
     }
     return windows.selection(exec).mode === 'independent-window' ? null : windowFailure('carrier-changed');
   }
@@ -86,7 +92,11 @@ export function registerAcademicTools(ctx, { monitor, downloads, settings, defin
     if (seen.size + keys.length > 1000 || keys.some(key => seen.has(key))) return false;
     keys.forEach(key => seen.add(key)); return true;
   };
-  const blocked = async (exec, page) => ({ ...await gate.block(exec, page), page, browser: monitor.status() });
+  // Redirect URLs may contain transient authentication data. A handoff needs
+  // the original tab, not a copy of that URL in the tool receipt.
+  const blocked = async (exec, page, fromReceipt = false) => ({
+    ...await gate.block(exec, page, fromReceipt), page: { kind: page.kind }, browser: monitor.status(),
+  });
   const carrierGate = value => value?.challenge?.blocked === true || value?.humanRequired === true;
   async function automatic(exec, page, selection) {
     const config = settings(), rules = new ProxyRules(config);
@@ -134,7 +144,7 @@ export function registerAcademicTools(ctx, { monitor, downloads, settings, defin
       if (!reserve(exec, page.url, paper.doi)) return manual('already-attempted');
       hold = notice.arm(exec, config, save.recheck);
       const clicked = await callBrowser(ctx, exec, 'browser_click', { target: { by: 'css', value: chosen.selector } });
-      if (carrierGate(clicked)) { notice.clear(exec, hold); return blocked(exec, { kind: 'challenge', url: clicked.url || page.url }); }
+      if (carrierGate(clicked)) { notice.clear(exec, hold); return blocked(exec, { kind: 'challenge', url: clicked.url || page.url }, true); }
       hold.clicked = clicked?.clicked === true;
       if (hold.clicked) {
         if (await verifyWindow(exec)) throw new Error('Window changed after click.');
@@ -153,19 +163,28 @@ export function registerAcademicTools(ctx, { monitor, downloads, settings, defin
   }
   register({
     name: 'academic_proxy_status',
-    description: 'Read academic proxy readiness and pending login/CAPTCHA pages. Does not reveal proxy scheme strings or login input values.',
+    description: 'Read academic proxy readiness and pending handoffs without opening a window. Verification on first use and deferred browser groups are normal; start with academic_proxy_open.',
     parameters: {}, isConcurrencySafe: () => true,
     async execute(_args, exec) {
       const config = settings();
       const saveHold = notice.pending(exec);
       const { mode, carrier, reason = null } = windows.selection(exec);
-      return { enabled: config.enabled, configured: Boolean(config.loginUrlScheme || config.proxiedUrlScheme), ...monitor.status(), toolCompatibility: browserToolStatus(ctx, exec?.agent), windowPolicy: { mode, selectedCarrier: carrier, reason, sidebarDownloads: false, taskWindowVerified: false }, ...(typeof config.autoDownloadEnabled === 'boolean' ? { autoDownloadEnabled: config.autoDownloadEnabled, humanRequired: Boolean(gate.pending(exec) || saveHold?.humanRequired), saveConfirmation: saveHold?.status ?? 'idle', identityMethod: 'registered-task-tab' } : {}) };
+      const toolCompatibility = browserToolStatus(ctx, exec?.agent);
+      const windowPolicy = { mode, selectedCarrier: carrier, reason, sidebarDownloads: false, taskWindowVerified: false };
+      if (mode === 'independent-window' && toolCompatibility.prefix === 'dsh_browser_') {
+        windowPolicy.taskWindowVerified = windows.liveSession(exec);
+        windowPolicy.verification = windowPolicy.taskWindowVerified ? 'live-session' : 'on-use';
+        if (ctx.tools.get('dsh_browser_load_tools', exec?.agent, exec?.toolSet)) {
+          toolCompatibility.onDemandGroups = browserRequirements(ctx, exec, toolCompatibility.prefix, config.autoDownloadEnabled === true).groups;
+        }
+      }
+      return { enabled: config.enabled, configured: Boolean(config.loginUrlScheme || config.proxiedUrlScheme), ...monitor.status(), toolCompatibility, windowPolicy, ...(typeof config.autoDownloadEnabled === 'boolean' ? { autoDownloadEnabled: config.autoDownloadEnabled, humanRequired: Boolean(gate.pending(exec) || saveHold?.humanRequired), saveConfirmation: saveHold?.status ?? 'idle', identityMethod: 'registered-task-tab' } : {}) };
     },
   });
   register({
     name: 'academic_proxy_open',
     timeoutMs: 300_000,
-    description: 'Open an academic article in the task’s selected standalone Electron or managed local Edge/Chrome. No sidebar download or carrier fallback. Legacy browsers without carrier evidence support explicit browse-only. Leave login and verification to the person in the original tab.',
+    description: 'Open an article in the selected task-owned Electron or managed Edge/Chrome. No warm-up page needed. Only browser-tools-ready means no navigation yet: continue once next step with identical arguments. Never retry a login, challenge or PDF click.',
     parameters: { url: { type: 'string', required: true }, newTab: { type: 'boolean' }, autoDownload: { type: 'boolean', description: 'Set false for browse-only. Cannot override disabled collection.' } },
     async execute(args, exec) {
       if (gate.pending(exec)) return gate.pending(exec);
@@ -176,14 +195,20 @@ export function registerAcademicTools(ctx, { monitor, downloads, settings, defin
       const decision = rules.decide(parsed.href);
       const target = decision.action === 'redirect' ? decision.target : parsed.href;
       const route = windows.selection(exec);
-      const unavailable = await verifyWindow(exec, { opening: true, allowLegacy: args.autoDownload === false || settings().autoDownloadEnabled === false });
+      const browseOnly = args.autoDownload === false || settings().autoDownloadEnabled === false;
+      const unavailable = await verifyWindow(exec, { opening: true, allowLegacy: browseOnly, prepare: true, click: !browseOnly });
       if (unavailable) return { ...unavailable, opened: false };
       let page, superseded = false;
       try { page = await callBrowser(ctx, exec, 'browser_open', openArgs(route, target, args.newTab === true)); }
-      catch (error) { if (!/^(?:Error: )*browser: navigation document was superseded\.?$/iu.test(error.message)) throw error; superseded = true; }
+      catch (error) {
+        exec.signal.throwIfAborted();
+        if (error.code !== 'BROWSER_NAVIGATION_SUPERSEDED'
+            && (error.code || !/^(?:Error: )*browser: navigation document was superseded\.?$/iu.test(error.message))) throw error;
+        superseded = true;
+      }
       const excluded = checkOpenOutput(exec, page);
       if (excluded) return { ...windowFailure(excluded), opened: true, humanRequired: carrierGate(page) };
-      if (carrierGate(page)) return blocked(exec, { kind: 'challenge', url: page.url });
+      if (carrierGate(page)) return blocked(exec, { kind: 'challenge', url: page.url }, true);
       const afterOpen = await verifyWindow(exec, { allowLegacy: true });
       if (afterOpen) return { ...afterOpen, opened: !superseded };
       if (typeof settings().autoDownloadEnabled === 'boolean' || superseded) {
@@ -212,7 +237,7 @@ export function registerAcademicTools(ctx, { monitor, downloads, settings, defin
     async execute(args, exec) {
       if (gate.pending(exec)) return args.resume === true ? gate.resume(exec) : gate.pending(exec);
       if (notice.pending(exec)) return args.resume === true ? notice.ask(exec) : notice.pending(exec);
-      const unavailable = await verifyWindow(exec, { allowLegacy: true });
+      const unavailable = await verifyWindow(exec, { allowLegacy: true, prepare: true });
       if (unavailable) return unavailable;
       const page = await inspect(exec);
       await track(exec, page);
@@ -229,7 +254,7 @@ export function registerAcademicTools(ctx, { monitor, downloads, settings, defin
     async execute(args, exec) {
       if (gate.pending(exec)) return gate.pending(exec);
       if (notice.pending(exec)) return notice.pending(exec);
-      const unavailable = await verifyWindow(exec);
+      const unavailable = await verifyWindow(exec, { prepare: true, click: !args.inspectOnly });
       if (unavailable) return unavailable;
       const page = await inspect(exec);
       if (page.kind !== 'ready') {
@@ -244,7 +269,7 @@ export function registerAcademicTools(ctx, { monitor, downloads, settings, defin
         const output = await callBrowser(ctx, exec, 'browser_open', openArgs(windows.selection(exec), decision.target));
         const excluded = checkOpenOutput(exec, output);
         if (excluded) return { ...windowFailure(excluded), humanRequired: carrierGate(output) };
-        if (carrierGate(output)) return blocked(exec, { kind: 'challenge', url: output.url });
+        if (carrierGate(output)) return blocked(exec, { kind: 'challenge', url: output.url }, true);
         const afterRedirect = await verifyWindow(exec);
         if (afterRedirect) return afterRedirect;
         if (monitor.trackCurrent || typeof settings().autoDownloadEnabled === 'boolean') {
@@ -285,7 +310,7 @@ export function registerAcademicTools(ctx, { monitor, downloads, settings, defin
       if (needsTab && !sameTab(originalTab, await identify(exec, page.url))) return manual('tab-changed');
       if (!reserve(exec, page.url)) return manual('already-attempted');
       const clicked = await callBrowser(ctx, exec, 'browser_click', { target: { by: 'css', value: chosen.selector } });
-      if (carrierGate(clicked)) return blocked(exec, { kind: 'challenge', url: clicked.url || url });
+      if (carrierGate(clicked)) return blocked(exec, { kind: 'challenge', url: clicked.url || url }, true);
       if (clicked?.clicked !== true) throw new Error('浏览器未能点击该下载控件，请重新检查页面。');
       if (typeof settings().autoDownloadEnabled === 'boolean') { const changed = await verifyWindow(exec); if (changed) return { ...changed, clicked: true }; const after = await inspect(exec); if (after.kind !== 'ready') return blocked(exec, after); }
       return { status: 'clicked', label: chosen.label, ...(downloads?.enabled() ? { metadataCaptured, renaming: downloads.status() } : {}), message: '已点击页面上的真实下载按键。请检查浏览器下载记录或弹出的 PDF 标签页；此状态不代表文件已保存成功，也不代表已经重命名。' };

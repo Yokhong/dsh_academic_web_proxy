@@ -4,7 +4,8 @@ import fs from 'node:fs/promises';
 import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { PDFDocument, PDFName, PDFNumber } from 'pdf-lib';
-import { readPdfIdentity } from '../src/pdf-identity.js';
+import { readPdfIdentity, identifyPdfBytes } from '../src/pdf-identity.js';
+import { matchPaper } from '../src/download-monitor.js';
 
 const TEMP_ROOT = resolve(fileURLToPath(new URL('./tmp/', import.meta.url)));
 
@@ -64,6 +65,45 @@ test('supports cross-reference streams and preserves absent metadata as empty st
   const write = await fixture(t);
   const path = await write(await pdf(() => {}, true));
   assert.deepEqual(await readPdfIdentity(path), { title: '', author: '', doi: '' });
+});
+
+const sample = { title: 'Numerical methods in practice', doi: '10.1234/example.42' };
+async function headerPdf(options = {}) {
+  const doc = await PDFDocument.create({ updateMetadata: false });
+  if (options.subject) doc.setSubject(options.subject);
+  if (options.metadataTitle) doc.setTitle(options.metadataTitle);
+  if (options.secondPage) doc.addPage();
+  const page = doc.addPage([600,800]);
+  page.drawText('Review', { size: 32, x: 26, y: 745 });
+  page.drawText(sample.title, { size: 21, x: 30, y: 680 });
+  page.drawText('Example Researcher', { size: 10, x: 30, y: 655 });
+  page.drawText(options.doiLine ?? `doi:${sample.doi}`, { size: 9, x: 390, y: options.y ?? 730 });
+  if (options.other) page.drawText(options.other, { size: 10, x: 35, y: 625 });
+  return Buffer.from(await doc.save());
+}
+
+test('a prominent first-page title and labelled DOI rescue missing Info without modifying the input', async t => {
+  const write = await fixture(t), bytes = await headerPdf(), original = Buffer.from(bytes);
+  const id = await identifyPdfBytes(bytes);
+  assert.deepEqual(id, { ...sample, source:'first-page', author:'Example Researcher' });
+  assert.deepEqual(bytes, original);
+  assert.deepEqual(await readPdfIdentity(await write(bytes)), id);
+  assert.equal(matchPaper(id,[sample]),sample);
+  for (const candidate of [{ title:sample.title }, { doi:sample.doi }, { ...sample, doi:'10.1234/other' }, { ...sample, title:'Different paper title' }]) {
+    assert.equal(matchPaper(id,[candidate]),null);
+  }
+});
+
+test('no fallback on supplements, ambiguous DOI, reference-only evidence or non-first-page text', async () => {
+  for (const options of [{ other:'Supplementary information' }, { other:'doi:10.1234/other' }, { y:80 },
+    { doiLine:`doi:${sample.doi}?variant=2` }, { secondPage:true }, { subject:'10.1234/one 10.1234/two' }]) {
+    const id = await identifyPdfBytes(await headerPdf(options));
+    assert.equal(matchPaper(id,[sample]),null); assert.equal(id.doi,'');
+  }
+  for (const options of [{ metadataTitle:'Unrelated metadata' }, { subject:'doi:10.1234/other' }]) {
+    const id = await identifyPdfBytes(await headerPdf(options));
+    assert.equal(id.source,undefined); assert.equal(matchPaper(id,[sample]),null);
+  }
 });
 
 test('does not select a DOI when PDF Info mentions different identifiers', async t => {

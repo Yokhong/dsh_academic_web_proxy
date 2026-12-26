@@ -1,6 +1,7 @@
 import fs from 'node:fs/promises';
 import { constants as fsConstants } from 'node:fs';
 import { constants as bufferConstants } from 'node:buffer';
+import { Worker } from 'node:worker_threads';
 import { PDFDocument, EncryptedPDFError } from 'pdf-lib';
 
 const DEFAULT_MAX_BYTES = 64 * 1024 * 1024;
@@ -88,8 +89,29 @@ function metadataDoi(subject, keywords) {
   return found.size === 1 ? [...found][0] : '';
 }
 
+// The publisher may omit Info entirely. Only pass a bounded copy of the PDF
+// to the local text reader. No file path, page URL or expected paper is sent.
+async function readHeader(bytes) {
+  const data = new Uint8Array(bytes);
+  let worker, timer;
+  try {
+    worker = new Worker(new URL('./pdf-header.js', import.meta.url), {
+      workerData: data, transferList: [data.buffer], execArgv: [], env: {}, stdout: true, stderr: true,
+      resourceLimits: { maxOldGenerationSizeMb: 160, maxYoungGenerationSizeMb: 24 },
+    });
+    worker.stdout.resume(); worker.stderr.resume();
+    return await new Promise(resolve => {
+      worker.once('message', resolve);
+      worker.once('error', () => resolve(null));
+      worker.once('exit', () => resolve(null));
+      timer = setTimeout(() => resolve(null), 6000);
+    });
+  } catch { return null; }
+  finally { clearTimeout(timer); await worker?.terminate().catch(() => {}); }
+}
+
 /**
- * Read only the selected PDF's Info metadata. Empty fields remain empty; dates
+ * Read Info first, or a strictly identified first-page header. Dates
  * are never treated as publication years. This is an identity check, not a
  * browser download completion event or a guarantee that a later rename is safe.
  * Callers must independently constrain the containing directory and revalidate
@@ -142,7 +164,14 @@ export async function identifyPdfBytes(bytes, maxBytes = DEFAULT_MAX_BYTES) {
     const document = await PDFDocument.load(bytes, { ignoreEncryption: false, updateMetadata: false, throwOnInvalidObject: true });
     if (document.isEncrypted) fail('PDF_ENCRYPTED');
     if (document.getPageCount() < 1) fail('PDF_INVALID');
-    return { title: text(document.getTitle()), author: text(document.getAuthor()), doi: metadataDoi(text(document.getSubject()), text(document.getKeywords())) };
+    const subject = text(document.getSubject()), keywords = text(document.getKeywords());
+    const info = { title: text(document.getTitle()), author: text(document.getAuthor()), doi: metadataDoi(subject, keywords) };
+    // Do not override existing identity, even when it conflicts with the page.
+    // Ambiguous or malformed DOI metadata must not be silently replaced.
+    if (info.title || info.doi || /\b10\.\d{4,9}\//u.test(`${subject} ${keywords}`)
+        || !document.getPage(0).node.Contents() || bytes.length > DEFAULT_MAX_BYTES) return info;
+    const header = await readHeader(bytes);
+    return header ? { ...header, author: info.author || header.author, source: 'first-page' } : info;
   } catch (error) {
     if (error instanceof PdfIdentityError) throw error;
     fail(error instanceof EncryptedPDFError || error?.message === ENCRYPTED_ERROR_MESSAGE ? 'PDF_ENCRYPTED' : 'PDF_INVALID');

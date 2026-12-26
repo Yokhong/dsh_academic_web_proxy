@@ -31,6 +31,19 @@ const copy = {
   },
 };
 
+// Only local, known diagnostic labels are displayed, never raw filesystem errors.
+const details = new Map([
+  ['no-completed-matching-file', ['未发现新增的 PDF。', '未發現新增的 PDF。', 'No new PDF was found.']],
+  ['pdf-incomplete', ['下载尚未完成或文件仍在变化。', '下載尚未完成或檔案仍在變更。', 'The file is incomplete or still changing.']],
+  ['pdf-invalid', ['文件不完整或不是可解析的 PDF。', '檔案不完整或不是可解析的 PDF。', 'The PDF is incomplete or unreadable.']],
+  ['pdf-encrypted', ['无法核验加密 PDF。', '無法核對加密 PDF。', 'An encrypted PDF cannot be verified.']],
+  ['pdf-too-large', ['PDF 超过 64 MiB。', 'PDF 超過 64 MiB。', 'The PDF exceeds 64 MiB.']],
+  ['file-changed', ['核验期间文件发生变化。', '核對期間檔案發生變更。', 'The file changed during verification.']],
+  ['ambiguous-new-files', ['检测到多份新增 PDF，无法唯一确定。', '偵測到多份新增 PDF，無法唯一確定。', 'Several new PDFs were found.']],
+  ['paper-identity-missing', ['已发现 PDF，但无法从元数据或首页确认论文身份。', '已找到 PDF，但無法從中繼資料或首頁確認論文身分。', 'A PDF was found but its metadata and first page do not establish identity.']],
+  ['paper-not-matched', ['已发现 PDF，但标题或 DOI 未能与目标论文匹配。', '已找到 PDF，但標題或 DOI 未能與目標論文相符。', 'A PDF was found but the title or DOI did not match the article.']],
+]);
+
 export function validReceipt(value, folder) {
   if (typeof folder !== 'string' || !folder || value?.status !== 'saved' || value.saved !== true || !Number.isSafeInteger(value.bytes) || value.bytes < 16 || value.bytes > 64 * 1024 * 1024 || typeof value.sha256 !== 'string' || !/^[a-f0-9]{64}$/u.test(value.sha256)) return false;
   const prefix = folder.replaceAll('\\', '/') + '/';
@@ -51,7 +64,8 @@ export function createSaveNotice(ctx, active) {
     if (hold.observing) return { status: 'save-in-progress', saved: false, humanRequired: false };
     const text = hold.text;
     const instructions = hold.clicked && hold.reason !== 'after-click-unverified' ? text.instruction(hold.folder) : `${text.uncertain} ${hold.folder}`;
-    const message = [text.title, instructions, hold.mismatch ? text.mismatch : '', hold.cardUnavailable ? text.noCard : ''].filter(Boolean).join(' ');
+    const detail = details.get(hold.reason)?.[text === copy['en-US'] ? 2 : text === copy['zh-TW'] ? 1 : 0];
+    const message = [text.title, detail || (hold.mismatch ? text.mismatch : ''), instructions, hold.cardUnavailable ? text.noCard : ''].filter(Boolean).join(' ');
     return { status: 'awaiting-manual-save', kind: 'pdf-save', humanRequired: true, saved: false, clicked: hold.clicked, targetFolder: hold.folder, reason: hold.reason, message };
   }
   function arm(exec, config, recheck) {
@@ -82,7 +96,9 @@ export function createSaveNotice(ctx, active) {
       if (answer.selected[0] !== text.done) return view(exec);
       const receipt = await hold.recheck?.(exec);
       if (active() && owns(exec, hold) && validReceipt(receipt, hold.folder)) { clear(exec, hold); return { ...receipt, method: 'human-confirmed-file', humanRequired: false }; }
-      hold.mismatch = true; hold.reason = 'manual-file-not-verified'; return view(exec);
+      hold.mismatch = true;
+      hold.reason = receipt?.saved === false && details.has(receipt.reason) ? receipt.reason : 'manual-file-not-verified';
+      return view(exec);
     } catch { hold.cardUnavailable = true; exec.signal.throwIfAborted(); return view(exec); }
     finally { hold.busy = false; }
   }

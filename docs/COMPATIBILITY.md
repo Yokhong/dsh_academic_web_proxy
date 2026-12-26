@@ -4,6 +4,7 @@ The academic plugin and its community browser have **separate** runtime requirem
 
 | Browser interface | What can be used |
 | --- | --- |
+| 1.3.1: core tools and on-demand groups | The browser loader supplies session and page inspection, and interaction when required. A step with a frozen tool list defers the request without navigation. A read-only session or an admitted tab list must still prove ownership. |
 | 1.2.1 / 1.2.2: explicit `builtin` surface and per-session carrier metadata | Standalone Electron (`builtin-electron`), managed local Edge (`edge`), managed local Chrome (`chrome`). Requires a live, task-owned session and tab. Navigation and clicks still go through registered, admitted tools. |
 | Legacy `browser_*` (0.3.x) or `dsh_browser_*` (0.4.15), without physical-carrier evidence | Explicit browse-only open and page checks use the old schema. No PDF click or automatic collection on an unverified window. |
 | Sidebar, ambiguous provider ID, extension-only or launch-only personal window | No academic PDF operations. The generic provider ID `electron` can also describe a sidebar or personal-profile wrapper; it does **not** establish standalone Electron. |

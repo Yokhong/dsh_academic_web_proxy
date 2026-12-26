@@ -19,18 +19,97 @@ export async function dispatch(ctx, exec, name, args) {
   const callId = `${exec.callId}:academic:${randomUUID()}`;
   const batched = typeof ctx.tools.setExecutor === 'function' || typeof ctx.tools.setRoot === 'function';
   const answer = await ctx.tools.execute(batched ? {
-    calls: [{ type: 'tool-call', id: callId, name, arguments: JSON.stringify(args) }], agent: exec.agent, toolSet: exec.toolSet, signal: exec.signal,
+    calls: [{ type: 'tool-call', id: callId, name, arguments: JSON.stringify(args) }], agent: exec.agent, toolSet: exec.toolSet, toolStep: exec.toolStep, signal: exec.signal,
   } : { callId, rootCallId: exec.rootCallId, parent: exec.token, name, arguments: args, signal: exec.signal, agent: exec.agent });
   const result = batched ? answer?.results?.[0]?.result : answer;
   if (batched && (answer?.results?.length !== 1 || answer.results[0].callId !== callId || !result)) throw new Error('未收到与请求匹配的工具回执。');
   for (const context of answer?.additionalContexts ?? []) exec.deferContext?.(context);
   if (answer?.concluded === true || result?.concludesTurn === true) { ended.add(exec); exec.concludeTurn?.(); }
-  if (!result || result.isError) throw new Error(result?.content?.filter(item => item.type === 'text').map(item => item.text).join('\n') || `${name} 未成功。`);
+  if (!result || result.isError) {
+    const failure = new Error(result?.content?.filter(item => item.type === 'text').map(item => item.text).join('\n') || `${name} 未成功。`);
+    if (result?.error?.info?.code) failure.code = result.error.info.code;
+    throw failure;
+  }
   exec.signal.throwIfAborted();
   return result.value;
 }
 
 const validId = value => typeof value === 'string' && value.length > 0 && value.length <= 1024 && !/[\u0000-\u001f\u007f]/u.test(value);
+
+// 1.3.x adds one diagnostic line to its otherwise unchanged empty-task error.
+// A denial, busy session, missing tool or malformed result is never an empty task.
+export function isEmptyTask(error) {
+  if (error?.code && error.code !== 'BROWSER_TOOL_FAILED') return false;
+  const lines = String(error?.message ?? '').split(/\r?\n/u);
+  if (!/^(?:Error: )*dsh-builtin-browser: nothing is open in this task yet — call dsh_browser_open first\. Reading tools never start a browser\.$/u.test(lines[0])) return false;
+  if (lines.length === 1) return true;
+  if (lines.length !== 2 || !lines[1].startsWith('errorEvidence=')) return false;
+  try {
+    const evidence = JSON.parse(lines[1].slice('errorEvidence='.length));
+    return evidence?.retryable === true && Object.keys(evidence).every(key => key === 'retryable' || key === 'recovery')
+      && (evidence.recovery === undefined || typeof evidence.recovery === 'string');
+  } catch { return false; }
+}
+
+function tabReader(ctx, exec, prefix) {
+  const get = suffix => ctx.tools.get(prefix + suffix, exec.agent, exec.toolSet);
+  const modern = typeof ctx.tools.setExecutor === 'function' || typeof ctx.tools.setRoot === 'function';
+  if (modern && get('list_tabs')) return 'list_tabs';
+  if (get('session')) return 'session';
+  if (!modern && get('list_tabs')) return 'list_tabs';
+  // Browser 1.3 consolidated list_tabs into tabs. Only use its read-only operation.
+  if (prefix === 'dsh_browser_' && get('tabs')?.parameters?.properties?.action?.enum?.includes('list')) return 'tabs';
+  return null;
+}
+
+// Resolve the same task-visible entries before and after the browser's official
+// loader. Its inventory alone cannot establish admission or window ownership.
+export function browserRequirements(ctx, exec, prefix, click) {
+  const reader = tabReader(ctx, exec, prefix);
+  const needs = [[reader || 'session', 'session'], ['execute', 'more']];
+  if (click) needs.push(['click', 'interaction']);
+  const groups = [], nextStep = [], missing = [];
+  for (const [suffix, group] of needs) {
+    const name = prefix + suffix;
+    const definition = ctx.tools.get(name, exec.agent, exec.toolSet);
+    if (!definition) { groups.push(group); missing.push(name); }
+    else if (exec.toolStep && !exec.toolStep.declares(definition)) nextStep.push(name);
+  }
+  return { groups, missing, nextStep };
+}
+
+export async function prepareBrowser(ctx, exec, click) {
+  const prefix = familyFor(ctx, exec);
+  if (prefix !== 'dsh_browser_' || !validId(exec.agent?.id)) return null;
+  let needs = browserRequirements(ctx, exec, prefix, click);
+  if (needs.groups.length) {
+    const loader = ctx.tools.get('dsh_browser_load_tools', exec.agent, exec.toolSet);
+    const supported = loader?.parameters?.properties?.groups?.items?.enum;
+    if (loader && (!exec.toolStep || exec.toolStep.declares(loader)) && Array.isArray(supported) && needs.groups.every(group => supported.includes(group))) {
+      const report = await dispatch(ctx, exec, 'dsh_browser_load_tools', { groups: needs.groups });
+      familyFor(ctx, exec);
+      needs = browserRequirements(ctx, exec, prefix, click);
+      if (needs.missing.includes('dsh_browser_execute') && Array.isArray(report?.unavailable)
+          && report.unavailable.some(row => row?.name === 'dsh_browser_execute' && typeof row.reasons === 'string'
+            && row.reasons.split(/,\s*/u).includes('execute-gate-off'))) return {
+        status: 'browser-tools-unavailable', saved: false, reason: 'execute-gate-off', missing: needs.missing,
+        message: '浏览器的页面脚本执行权限（allowExecute）已关闭，无法读取论文页。未导航或点击；此限制与窗口选择无关。',
+      };
+    }
+  }
+  if (needs.missing.length) return {
+    status: 'browser-tools-unavailable', saved: false, reason: 'browser-tools-not-admitted', missing: needs.missing,
+    message: `当前任务缺少浏览器工具 ${needs.missing.join('、')}。请检查浏览器插件的工具可用性及任务权限；未导航或点击，无需切换窗口。`,
+  };
+  // DSH 0.3 pins the command list for the entire model step. Do not bypass
+  // the snapshot. No navigation, page inspection or click has been attempted.
+  if (needs.nextStep.length) return {
+    status: 'browser-tools-ready', reason: 'available-next-step', saved: false, navigated: false, clicked: false,
+    message: '本任务的浏览器工具已就绪，下一步才可用。尚未导航或点击；请在下一工具步骤用相同参数继续本次学术代理调用一次，不需要用户操作。',
+  };
+  return null;
+}
+
 const wire = 'dsh-tab:v1:';
 export function decodeCurrentTab(value, owner, prefix, expectedUrl, fromSession = false, requireWire = false, allowBlank = false) {
   if (!validId(owner) || !Array.isArray(value?.tabs) || value.tabs.length > 1024) return null;
@@ -58,12 +137,10 @@ export function identityReader(ctx) {
   return async (exec, expectedUrl, requireWire = false, allowBlank = false) => {
     const prefix = familyFor(ctx, exec);
     if (!prefix || !validId(exec.agent?.id)) return null;
-    const has = suffix => Boolean(ctx.tools.get(prefix + suffix, exec.agent, exec.toolSet));
-    const modern = typeof ctx.tools.setExecutor === 'function' || typeof ctx.tools.setRoot === 'function';
-    const useSession = !(modern && has('list_tabs')) && has('session');
-    if (!useSession && !has('list_tabs')) return null;
-    const value = await dispatch(ctx, exec, prefix + (useSession ? 'session' : 'list_tabs'), {});
-    return decodeCurrentTab(value, exec.agent.id, prefix, expectedUrl, useSession, requireWire, allowBlank);
+    const reader = tabReader(ctx, exec, prefix);
+    if (!reader) return null;
+    const value = await dispatch(ctx, exec, prefix + reader, reader === 'tabs' ? { action: 'list' } : {});
+    return decodeCurrentTab(value, exec.agent.id, prefix, expectedUrl, reader === 'session', requireWire, allowBlank);
   };
 }
 
