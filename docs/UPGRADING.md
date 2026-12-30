@@ -1,4 +1,8 @@
-# Upgrading to 0.2.3 / 升级和回退
+# Upgrading to 0.2.4 / 升级和回退
+
+Finish any human handoff or save confirmation before updating. Install 0.2.4 through Plugin Manager and follow the host's activation instructions. Settings keep the 0.2.3 format. Check `academic_proxy_status` in the intended task. With browser 2.0.0 in default dual mode, expect `toolCompatibility.transport: dual` and first-use window verification. The status check does not navigate. If necessary, restore the trusted 0.2.3 package with a browser it supports, such as 1.3.1; 0.2.3 does not support the 2.0.0 dual interface.
+
+## Earlier 0.2.3 migration notes
 
 The 0.2.3 update keeps the 0.2.2 settings format. Finish outstanding manual handoffs before updating. Install the verified 0.2.3 archive with DSH Plugin Manager. Follow any restart instruction. A first use with browser 1.3.1 does not require a warm-up page. To roll back, install the trusted 0.2.2 archive if compatible with your host. No settings reset is needed.
 

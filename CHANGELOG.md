@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.4 — browser 2.0 dual mode and dependency checks
+
+- Repair first use, page checks and PDF control discovery with `dsh-builtin-browser` 2.0.0 in its default dual mode. Keep direct tools, on-demand loading and task-owned window checks.
+- Report the local browser version in settings and status. Give install, compatibility or permission guidance in chat without installing packages or changing browser preferences.
+- Require a matching browser receipt for each operation. Preserve same-tab human handoffs, single-click collection and local file verification. Keep the 0.2.3 settings format.
+
 ## 0.2.3 — independent-window startup and PDF identification
 
 - Prepare optional browser 1.3.1 tools through the host registry and distinguish a new task from an unverified window. Check the live task/session/tab after opening and before page actions. No warm-up page, carrier change or settings rewrite.

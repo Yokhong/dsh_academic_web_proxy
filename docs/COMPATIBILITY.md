@@ -4,6 +4,7 @@ The academic plugin and its community browser have **separate** runtime requirem
 
 | Browser interface | What can be used |
 | --- | --- |
+| 2.0.0: default dual mode | Use the admitted standalone open tool. The browser code tool runs one catalog operation for session identity, inspection or a click. If the task exposes read-only tab listing, use that listing directly. A missing open tool (code-only), a masked direct tool, a denial or an incomplete receipt is not permission to switch routes. |
 | 1.3.1: core tools and on-demand groups | The browser loader supplies session and page inspection, and interaction when required. A step with a frozen tool list defers the request without navigation. A read-only session or an admitted tab list must still prove ownership. |
 | 1.2.1 / 1.2.2: explicit `builtin` surface and per-session carrier metadata | Standalone Electron (`builtin-electron`), managed local Edge (`edge`), managed local Chrome (`chrome`). Requires a live, task-owned session and tab. Navigation and clicks still go through registered, admitted tools. |
 | Legacy `browser_*` (0.3.x) or `dsh_browser_*` (0.4.15), without physical-carrier evidence | Explicit browse-only open and page checks use the old schema. No PDF click or automatic collection on an unverified window. |
@@ -11,6 +12,7 @@ The academic plugin and its community browser have **separate** runtime requirem
 
 The carrier choice belongs to the browser plugin. Global open hints, the URL, the user agent, a window title and a screenshot cannot substitute for the physical carrier of a live session owned by the task. The plugin does not inspect private browser profiles or bypass a missing tool. A new task may be needed after a human changes carriers. The save handoff stays in its original task and never changes carriers.
 
+- The settings page reports the installed browser version and profile-level tool registration. `academic_proxy_status.browserDependency` also considers task visibility. Check `installed`, `version`, `compatible`, `supported` and `state` separately from live window ownership. A version in range does not grant access to a restricted tool.
 - Four public academic tool names are retained. Legacy hosts use the scoped single-call interface, preserving the parent/root call and cancellation. New hosts use a one-call batch scoped to the current agent and tool set. Results must match the call ID. A denial is not retried through another tool name, provider, or window.
 - The core registered tab listing on current browsers identifies the task, session and selected tab. On earlier browsers a registered session response can supply both IDs. A page URL, title, screenshot or ordinary tab ID alone cannot establish ownership. Unprovable identity stops automatic saving or resumption; it never selects an unrelated window.
 - The historical Desktop bridge cannot prove task ownership in production. `tools-only` disables unattended monitoring, not the explicit academic tools. Tool registration does not mean the browser provider is running, the sidebar can be placed or the user is authenticated.

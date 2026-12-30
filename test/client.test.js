@@ -590,6 +590,21 @@ test('tool registration, automatic mode and paused renaming stay distinct in eve
       assert.ok(content.includes('dsh_browser_*'));
       assert.equal(content.includes(dictionary.renamingReady), false);
     }
+    currentStatus = { ...currentStatus, toolCompatibility: { mode: 'registered', transport: 'dual', scope: 'profile', prefix: 'dsh_browser_' } };
+    await environment.controller.refreshStatus();
+    const dual = text(render(environment.loaded, environment.controller));
+    assert.ok(dual.includes(dictionary.toolDual) && dual.includes(dictionary.toolUnverified));
+    assert.ok(!dual.includes(dictionary.toolPartial));
+    for (const [state, key] of Object.entries({ missing: 'browserMissing', unsupported: 'browserUnsupported', unavailable: 'browserUnavailable', unknown: 'browserUnknown', supported: 'browserSupported' })) {
+      const version = state === 'missing' || state === 'unknown' ? null : state === 'unsupported' ? '1.3.0' : '2.0.0';
+      currentStatus.toolCompatibility.dependency = { state, version, supported: '1.3.1 || 2.0.0' };
+      await environment.controller.refreshStatus();
+      const shown = text(render(environment.loaded, environment.controller));
+      assert.ok(shown.includes(dictionary[key]) && shown.includes('dsh-builtin-browser'));
+      if (version) assert.ok(shown.includes('v' + version));
+      if (['missing', 'unsupported'].includes(state)) assert.ok(!shown.includes(dictionary.toolDual));
+    }
+    currentStatus = { ...currentStatus, toolCompatibility: { mode: 'registered', scope: 'profile', prefix: 'dsh_browser_' } };
   }
   currentStatus = { mode: 'tools-only', toolCompatibility: { mode: 'registered', prefix: 'browser_', scope: 'task', providerVerified: false } };
   await environment.controller.refreshStatus();

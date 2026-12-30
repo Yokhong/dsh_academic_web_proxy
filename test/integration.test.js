@@ -146,6 +146,10 @@ test('the exported plugin mounts with real SDK tools and host-owned services', a
     apply(ctx);
     const settings = await (await routes.find(route => route.path.endsWith('/settings')).fetch(request(undefined, 'GET'))).json();
     assert.equal(settings.settings.loginUrlScheme, '');
+    assert.equal(settings.status.toolCompatibility.dependency.state, 'missing');
+    const missing = await definitions[0].execute({}, { agent: { id: 'empty-profile' } });
+    assert.equal(missing.browserDependency.installed, false);
+    assert.match(missing.browserNotice, /未安装.*dsh-builtin-browser/);
     assert.equal(definitions.length, 4);
     assert.equal(observers[0][0], 'tools/execute');
   } finally { for (const dispose of disposers.reverse()) await dispose(); }

@@ -1,4 +1,6 @@
-# Validation: 0.2.3
+# Validation: 0.2.4
+
+The 0.2.4 tests exercise the emitted dual-mode cells against controlled browser operations and independent traces. Cases include a new task, direct tab listing, denied or masked tools, changing tabs, late challenges, ambiguous receipts and single-click collection. Temporary profiles cover absent, incompatible, supported, malformed and unverified browser packages. Chat notices and settings labels are checked in Simplified Chinese, Traditional Chinese and English. No live credentials, system configuration or private acceptance logs belong in a release.
 
 The regression suite covers on-demand browser registration, frozen tool steps, one initial open, live session ownership, lost and foreign tabs, early login detection and withheld authentication URLs. Synthetic PDFs exercise local header extraction, missing and conflicting identity, refusal of ambiguous evidence, human-confirmed receipts and copy naming. Run `npm ci --ignore-scripts`, `npm run check` and `npm test` from the source root. No real account, downloads or settings are included. These checks do not certify institutional access, every PDF layout or a particular browser installation.
 

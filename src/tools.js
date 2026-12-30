@@ -5,7 +5,9 @@ import { INSPECT_PAGE_SCRIPT, DOWNLOAD_CANDIDATES_SCRIPT } from './page-scripts.
 import { extractPaperMetadata } from './paper-metadata.js';
 import { browserToolStatus, resolveBrowserTool } from './browser-tools.js';
 
-import { familyFor, dispatch, identityReader, sameTab, humanAnswer, isEmptyTask, prepareBrowser, browserRequirements } from './task-browser.js';
+import { browserCall, identityReader, sameTab, humanAnswer, isEmptyTask, isBrowserFailure, prepareBrowser, browserRequirements } from './task-browser.js';
+import { browserDependency, browserNotice } from './browser-dependency.js';
+import { BrowserChallenge, BrowserCodeFailure } from './browser-code.js';
 import { createHandoff } from './handoff.js';
 import { prepareWorkspaceSave } from './workspace-save.js';
 import { createSaveNotice, validReceipt } from './save-notice.js';
@@ -14,17 +16,55 @@ import { createWindowPolicy, excludedOpen, windowFailure } from './window-policy
 /** Nested calls always enter the host registry: approvals, restrictions and cancellation remain effective. */
 export async function callBrowser(ctx, exec, name, args) {
   exec.signal.throwIfAborted();
-  name = resolveBrowserTool(ctx, exec.agent, name);
-  familyFor(ctx, exec);
-  return dispatch(ctx, exec, name, args);
+  name = resolveBrowserTool(ctx, exec.agent, name, exec.toolSet);
+  return browserCall(ctx, exec, name, args);
 }
 
-export function registerAcademicTools(ctx, { monitor, downloads, settings, defineTool, ready, pauseRenamer = async () => () => {}, prepareSave = prepareWorkspaceSave, active = () => true, getBrowser = () => undefined }) {
+export function registerAcademicTools(ctx, { monitor, downloads, settings, defineTool, ready, pauseRenamer = async () => () => {}, prepareSave = prepareWorkspaceSave, active = () => true, getBrowser = () => undefined, getDependency }) {
+  const dependencyFor = async exec => {
+    const info = await getDependency();
+    const tools = browserToolStatus(ctx, exec.agent, exec.toolSet);
+    const deferred = tools.available.includes('open') && Boolean(ctx.tools.get('dsh_browser_load_tools', exec.agent, exec.toolSet));
+    return browserDependency(info, tools, deferred);
+  };
   const register = options => ctx.tools.register(defineTool({
     timeoutMs: 60_000, isConcurrencySafe: () => false,
-    output: { schema: { type: 'json' }, render: (_args, value) => [{ type: 'text', text: JSON.stringify(value, null, 2) }] },
+    output: { schema: { type: 'json' }, render: (_args, value) => [{ type: 'text', text: (value?.browserNotice ? value.browserNotice + '\n' : '') + JSON.stringify(value, null, 2) }] },
     ...options,
-    async execute(args, exec) { await ready; if (!active()) throw new Error('插件已停用。'); return options.execute(args, exec); },
+    async execute(args, exec) {
+      await ready;
+      if (!active()) throw new Error('插件已停用。');
+      const status = options.name === 'academic_proxy_status';
+      const pending = gate.pending(exec) || notice.pending(exec);
+      const dependency = getDependency && await dependencyFor(exec);
+      exec.signal?.throwIfAborted();
+      if (!active()) throw new Error('插件已停用。');
+      const report = result => {
+        if (!dependency) return result;
+        const reason = result.reason ?? (result.windowPolicy?.mode === 'unavailable' ? result.windowPolicy.reason : null);
+        const failure = ['browser-operation-unverified', 'browser-tools-unavailable'].includes(result.status)
+          || ['browser-open-not-admitted', 'browser-contract-unverified', 'carrier-proof-unavailable', 'physical-carrier-unverified', 'legacy-carrier-unverified'].includes(reason);
+        const hint = browserNotice(dependency, settings().language, failure);
+        if (!status && !hint) return result;
+        return { ...result, browserDependency: dependency, ...(hint ? { browserNotice: hint } : {}) };
+      };
+      // A real human handoff or pending file check always takes precedence.
+      if (!status && !pending && ['missing', 'unsupported'].includes(dependency?.state)) {
+        return report({ status: 'browser-dependency-' + dependency.state, saved: false, opened: false, clicked: false });
+      }
+      try { return report(await options.execute(args, exec)); }
+      catch (error) {
+        exec.signal?.throwIfAborted();
+        if (error instanceof BrowserChallenge) return blocked(exec, { kind: 'challenge' }, true);
+        if (error instanceof BrowserCodeFailure || (dependency && isBrowserFailure(error))) {
+          const hold = gate.pending(exec) || notice.pending(exec);
+          if (hold) return report(hold);
+          return report({ status: 'browser-operation-unverified', saved: false,
+            ...(error instanceof BrowserCodeFailure ? { message: error.message } : {}) });
+        }
+        throw error;
+      }
+    },
   }));
   // browser_execute 0.3.1 serializes every non-string return value to JSON.
   const executeJson = async (exec, script, message) => {
@@ -45,7 +85,7 @@ export function registerAcademicTools(ctx, { monitor, downloads, settings, defin
     const marked = await executeJson(exec, script, '当前页面已改变，无法绑定原标签。');
     if (marked === true) await monitor.trackCurrent(marker, page, source).catch(() => {});
   };
-  const windows = createWindowPolicy(ctx, getBrowser, exec => browserToolStatus(ctx, exec?.agent).prefix);
+  const windows = createWindowPolicy(ctx, getBrowser, exec => browserToolStatus(ctx, exec?.agent, exec?.toolSet).prefix);
   const undriveable = new WeakMap();
   function checkOpenOutput(exec, value) {
     const reason = excludedOpen(value);
@@ -156,6 +196,7 @@ export function registerAcademicTools(ctx, { monitor, downloads, settings, defin
       } else notice.pause(exec, hold, 'click-unconfirmed');
     } catch (error) {
       if (!hold) throw error;
+      if (error instanceof BrowserChallenge) { notice.clear(exec, hold); throw error; }
       notice.pause(exec, hold, hold.clicked ? 'after-click-unverified' : 'click-unconfirmed');
       exec.signal.throwIfAborted();
     } finally { release(); }
@@ -163,13 +204,13 @@ export function registerAcademicTools(ctx, { monitor, downloads, settings, defin
   }
   register({
     name: 'academic_proxy_status',
-    description: 'Read academic proxy readiness and pending handoffs without opening a window. Verification on first use and deferred browser groups are normal; start with academic_proxy_open.',
+    description: 'Check browser installation, version, academic proxy readiness and pending handoffs without opening a window. Relay any browserNotice in chat. First-use verification and deferred tool groups are normal.',
     parameters: {}, isConcurrencySafe: () => true,
     async execute(_args, exec) {
       const config = settings();
       const saveHold = notice.pending(exec);
       const { mode, carrier, reason = null } = windows.selection(exec);
-      const toolCompatibility = browserToolStatus(ctx, exec?.agent);
+      const toolCompatibility = browserToolStatus(ctx, exec?.agent, exec?.toolSet);
       const windowPolicy = { mode, selectedCarrier: carrier, reason, sidebarDownloads: false, taskWindowVerified: false };
       if (mode === 'independent-window' && toolCompatibility.prefix === 'dsh_browser_') {
         windowPolicy.taskWindowVerified = windows.liveSession(exec);

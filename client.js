@@ -74,6 +74,8 @@ window.__ModuleLoader__.load({ id: 'dsh-academic-web-proxy', factory(require) {
     modeDesktop: '桌面浏览器监测已启用', modeDesktopHint: '正在监测桌面内置浏览器的代理与登录状态。',
     modeToolsOnly: '仅通过当前任务工具操作', modeToolsOnlyHint: '无法证明后台页面属于当前任务，已停止后台扫描、自动跳转和强制展示。请使用 academic_proxy_open / academic_proxy_check 操作当前任务浏览器。',
     toolStatus: '浏览器工具注册', toolRegistered: '所需工具已注册', toolPartial: '部分工具尚未加载或受限。打开论文时会尝试按需加载。', toolUnavailable: '未检测到兼容工具',
+    toolDual: '已识别浏览器 2.0 的 dual 模式。可直接打开论文，使用时再核验任务窗口和权限。',
+    browserVersion: '浏览器插件版本', browserMissing: '未安装。请在插件管理中安装并启用兼容版本。', browserUnsupported: '版本不在支持范围内，请更换兼容版本。', browserUnknown: '版本未能核实，请在插件管理中检查。', browserUnavailable: '工具不可用，请检查启用状态、任务权限和版本兼容性。', browserSupported: '版本受支持',
     toolScopeProfile: '这是配置级注册情况；当前任务仍可能有独立限制。', toolScopeTask: '已按当前任务范围检查工具注册情况。',
     toolUnverified: '工具注册不代表浏览器载体已连接；状态查询不会创建浏览器窗口。',
     pendingLogin: '请在对应原页面完成机构登录。', pendingChallenge: '请在对应原页面完成人机验证；自动操作已暂停。',
@@ -138,6 +140,8 @@ window.__ModuleLoader__.load({ id: 'dsh-academic-web-proxy', factory(require) {
     modeDesktop: '桌面瀏覽器監測已啟用', modeDesktopHint: '正在監測桌面內建瀏覽器的代理與登入狀態。',
     modeToolsOnly: '僅透過目前任務工具操作', modeToolsOnlyHint: '無法證明背景頁面屬於目前任務，已停止背景掃描、自動跳轉及強制顯示。請使用 academic_proxy_open / academic_proxy_check 操作目前任務瀏覽器。',
     toolStatus: '瀏覽器工具註冊', toolRegistered: '所需工具已註冊', toolPartial: '部分工具尚未載入或受限。開啟論文時會嘗試按需載入。', toolUnavailable: '未偵測到相容工具',
+    toolDual: '已辨識瀏覽器 2.0 的 dual 模式。可直接開啟論文，使用時再核對任務視窗與權限。',
+    browserVersion: '瀏覽器外掛版本', browserMissing: '未安裝。請在外掛管理中安裝並啟用相容版本。', browserUnsupported: '版本不在支援範圍內，請更換相容版本。', browserUnknown: '無法核實版本，請在外掛管理中檢查。', browserUnavailable: '工具無法使用，請檢查啟用狀態、任務權限和版本相容性。', browserSupported: '版本受支援',
     toolScopeProfile: '這是設定層級的註冊情況；目前任務仍可能有獨立限制。', toolScopeTask: '已依目前任務範圍檢查工具註冊情況。',
     toolUnverified: '工具註冊不代表瀏覽器載體已連線；狀態查詢不會建立瀏覽器視窗。',
     pendingLogin: '請在對應原頁面完成機構登入。', pendingChallenge: '請在對應原頁面完成人機驗證；自動操作已暫停。',
@@ -202,6 +206,8 @@ window.__ModuleLoader__.load({ id: 'dsh-academic-web-proxy', factory(require) {
     modeDesktop: 'Desktop browser monitoring active', modeDesktopHint: 'Monitoring proxy and login status in the built-in desktop browser.',
     modeToolsOnly: 'Current-task tools only', modeToolsOnlyHint: 'Background task ownership cannot be proven. Background scanning, automatic redirects and forced presentation are disabled. Use academic_proxy_open / academic_proxy_check in the current task browser.',
     toolStatus: 'Browser tool registration', toolRegistered: 'Required tools registered', toolPartial: 'Some tools are not loaded or are restricted. Opening an article requests them as needed.', toolUnavailable: 'No compatible tools detected',
+    toolDual: 'Browser 2.0 dual mode detected. Open an article directly. Task window and permissions are checked on use.',
+    browserVersion: 'Browser plugin version', browserMissing: 'Not installed. Install and enable a compatible release in Plugin Manager.', browserUnsupported: 'Unsupported version. Choose a compatible release.', browserUnknown: 'Version unverified. Check Plugin Manager.', browserUnavailable: 'Tools unavailable. Check enablement, task permissions and version compatibility.', browserSupported: 'Version supported',
     toolScopeProfile: 'This is profile-level registration; the current task may have additional restrictions.', toolScopeTask: 'Tool registration was checked in the current task scope.',
     toolUnverified: 'Registration does not prove a connected browser provider. Status checks do not create browser windows.',
     pendingLogin: 'Complete institutional login on the corresponding original page.', pendingChallenge: 'Complete human verification on the corresponding original page. Automatic actions are paused.',
@@ -635,8 +641,13 @@ window.__ModuleLoader__.load({ id: 'dsh-academic-web-proxy', factory(require) {
     const renamingKey = renaming?.mode === 'ready' && renaming.ready === false ? 'renamingPaused'
       : renaming && Object.hasOwn(renamingKeys, renaming.mode) ? renamingKeys[renaming.mode] : null;
     const toolStatus = status.toolCompatibility;
+    const dependency = toolStatus?.dependency;
+    const dependencyKeys = { missing: 'browserMissing', unsupported: 'browserUnsupported', unknown: 'browserUnknown', unavailable: 'browserUnavailable', supported: 'browserSupported' };
+    const dependencyKey = dependency && Object.hasOwn(dependencyKeys, dependency.state) ? dependencyKeys[dependency.state] : null;
     const toolKeys = { registered: 'toolRegistered', partial: 'toolPartial', unavailable: 'toolUnavailable' };
-    const toolKey = toolStatus && Object.hasOwn(toolKeys, toolStatus.mode) ? toolKeys[toolStatus.mode] : null;
+    const toolKey = ['missing', 'unsupported'].includes(dependency?.state) ? null
+      : toolStatus?.mode === 'registered' && toolStatus.transport === 'dual' ? 'toolDual'
+      : toolStatus && Object.hasOwn(toolKeys, toolStatus.mode) ? toolKeys[toolStatus.mode] : null;
     const toolPrefix = ['browser_', 'dsh_browser_'].includes(toolStatus?.prefix) ? toolStatus.prefix : null;
     const preview = filenamePreview({ title: t('exampleTitle'), author: t('exampleAuthor'), year: '2025', venue: t('exampleVenue'), platform: 'Example.org' }, state.settings.namingFields, t('originalFilename'));
     const saveNotice = state.saveState === 'conflict' ? t('conflict') : state.saveState === 'review' ? t('review') : state.saveState === 'error' ? t('saveFailed') : t(state.saveState);
@@ -715,6 +726,10 @@ window.__ModuleLoader__.load({ id: 'dsh-academic-web-proxy', factory(require) {
       card('runtime', t('runtime'),
         h('dl', { className: 'dsh-awp-defs' }, h('dt', null, t('mode')), h('dd', { className: 'dsh-awp-code' }, modeKey ? t(modeKey) : status.mode === 'unknown' ? t('unknown') : safeMessage(status.mode))),
         modeKey ? hint(t(modeKey + 'Hint')) : status.message ? hint(safeMessage(status.message)) : null,
+        dependencyKey ? h('div', null,
+          h('h4', { className: 'dsh-awp-heading' }, t('browserVersion')),
+          hint('dsh-builtin-browser' + (dependency.version ? ' v' + safeMessage(dependency.version) : '') + ' · ' + t(dependencyKey)),
+          dependency.state !== 'supported' && dependency.supported ? hint(safeMessage(dependency.supported)) : null) : null,
         toolKey ? h('div', null,
           h('h4', { className: 'dsh-awp-heading' }, t('toolStatus')), hint(t(toolKey) + (toolPrefix ? ' (' + toolPrefix + '*)' : '')),
           hint(t(toolStatus.scope === 'task' ? 'toolScopeTask' : 'toolScopeProfile')), hint(t('toolUnverified'))) : null,

@@ -22,6 +22,9 @@ Select **standalone Electron**, **local Edge** or **local Chrome** in the commun
 | `human-required` | Complete the check yourself in the original tab. |
 | `verification: on-use` | No successful session proof yet. Start with `academic_proxy_open`; do not warm up another browser. |
 | `browser-tools-ready` | No navigation or click yet. The assistant can continue that call once on the next tool step, with the same arguments. |
+| `browser-dependency-missing` | Install and enable the community `dsh-builtin-browser` in the same profile. Check its own DSH and Node.js requirements. |
+| `browser-dependency-unsupported` | Compare the detected version with the supported range in `browserNotice`. Choose a compatible release before a new browser action. |
+| `browser-operation-unverified` | A browser operation was denied or its receipt could not be verified. Check task permissions, tool mode and version compatibility. Inspect the original window; do not repeat the action. |
 | `browser-tools-unavailable` | Required tools are unavailable or restricted. `execute-gate-off` is a page script permission, not a carrier issue. No setting is changed. |
 | `window-unavailable` | `sidebar-unsupported` means an unsupported window was selected. `task-window-unverified` means a live, task-owned tab could not be established; inspect the task and tab. `task-window-lost` means an action was already dispatched. Do not reopen or click again. |
 | `paper-identity-missing` / `paper-not-matched` | A file exists but could not be identified or matched. Only a prominent first-page title **and** an explicit matching DOI can replace absent Info identity. Do not retry the download. |

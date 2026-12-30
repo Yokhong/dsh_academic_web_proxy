@@ -1,21 +1,48 @@
 import { randomUUID } from 'node:crypto';
 import { browserToolStatus } from './browser-tools.js';
+import { codeArguments, readCodeReceipt } from './browser-code.js';
+export { isEmptyTask } from './browser-code.js';
 
 const bound = new WeakMap();
 const ended = new WeakSet();
+const browserFailures = new WeakSet();
+export const isBrowserFailure = error => browserFailures.has(error);
 
-export function familyFor(ctx, exec) {
+function routeFor(ctx, exec) {
   exec.signal.throwIfAborted();
   if (ended.has(exec)) throw new Error('The nested tool concluded this operation.');
-  const family = browserToolStatus(ctx, exec.agent).prefix;
-  if (bound.has(exec) && bound.get(exec) !== family) throw new Error('浏览器工具配置已改变；不会切换浏览器。');
-  if (family) bound.set(exec, family);
-  return family;
+  const status = browserToolStatus(ctx, exec.agent, exec.toolSet);
+  const key = `${status.prefix}:${status.viaCode?.join(',') ?? 'direct'}`;
+  if (bound.has(exec) && bound.get(exec) !== key) throw new Error('浏览器工具配置已改变；不会切换浏览器。');
+  if (status.prefix) bound.set(exec, key);
+  return status;
+}
+
+export function familyFor(ctx, exec) {
+  return routeFor(ctx, exec).prefix;
+}
+
+export async function browserCall(ctx, exec, name, args) {
+  const route = routeFor(ctx, exec);
+  if (!route.prefix || !name.startsWith(route.prefix)) throw new Error('浏览器工具配置已改变；不会切换浏览器。');
+  const operation = name.slice(route.prefix.length);
+  if (!route.viaCode?.includes(operation)) return dispatch(ctx, exec, name, args);
+  const result = await dispatch(ctx, exec, 'dsh_browser_code', codeArguments(operation, args));
+  return readCodeReceipt(operation, result);
 }
 
 export async function dispatch(ctx, exec, name, args) {
+  try { return await dispatchOne(ctx, exec, name, args); }
+  catch (error) {
+    if (error instanceof Error && /^(?:dsh_)?browser_/u.test(name)) browserFailures.add(error);
+    throw error;
+  }
+}
+
+async function dispatchOne(ctx, exec, name, args) {
   exec.signal.throwIfAborted();
-  if (ended.has(exec) || !ctx.tools.get(name, exec.agent, exec.toolSet)) throw new Error('当前任务未提供此工具；不会绕过限制。');
+  const definition = ctx.tools.get(name, exec.agent, exec.toolSet);
+  if (ended.has(exec) || !definition || (exec.toolStep && !exec.toolStep.declares(definition))) throw new Error('当前任务未提供此工具；不会绕过限制。');
   const callId = `${exec.callId}:academic:${randomUUID()}`;
   const batched = typeof ctx.tools.setExecutor === 'function' || typeof ctx.tools.setRoot === 'function';
   const answer = await ctx.tools.execute(batched ? {
@@ -36,21 +63,6 @@ export async function dispatch(ctx, exec, name, args) {
 
 const validId = value => typeof value === 'string' && value.length > 0 && value.length <= 1024 && !/[\u0000-\u001f\u007f]/u.test(value);
 
-// 1.3.x adds one diagnostic line to its otherwise unchanged empty-task error.
-// A denial, busy session, missing tool or malformed result is never an empty task.
-export function isEmptyTask(error) {
-  if (error?.code && error.code !== 'BROWSER_TOOL_FAILED') return false;
-  const lines = String(error?.message ?? '').split(/\r?\n/u);
-  if (!/^(?:Error: )*dsh-builtin-browser: nothing is open in this task yet — call dsh_browser_open first\. Reading tools never start a browser\.$/u.test(lines[0])) return false;
-  if (lines.length === 1) return true;
-  if (lines.length !== 2 || !lines[1].startsWith('errorEvidence=')) return false;
-  try {
-    const evidence = JSON.parse(lines[1].slice('errorEvidence='.length));
-    return evidence?.retryable === true && Object.keys(evidence).every(key => key === 'retryable' || key === 'recovery')
-      && (evidence.recovery === undefined || typeof evidence.recovery === 'string');
-  } catch { return false; }
-}
-
 function tabReader(ctx, exec, prefix) {
   const get = suffix => ctx.tools.get(prefix + suffix, exec.agent, exec.toolSet);
   const modern = typeof ctx.tools.setExecutor === 'function' || typeof ctx.tools.setRoot === 'function';
@@ -66,13 +78,14 @@ function tabReader(ctx, exec, prefix) {
 // loader. Its inventory alone cannot establish admission or window ownership.
 export function browserRequirements(ctx, exec, prefix, click) {
   const reader = tabReader(ctx, exec, prefix);
-  const needs = [[reader || 'session', 'session'], ['execute', 'more']];
-  if (click) needs.push(['click', 'interaction']);
+  const dual = routeFor(ctx, exec).transport === 'dual';
+  const needs = dual ? [['open'], ['code'], ...(reader ? [[reader]] : [])] : [[reader || 'session', 'session'], ['execute', 'more']];
+  if (click && !dual) needs.push(['click', 'interaction']);
   const groups = [], nextStep = [], missing = [];
   for (const [suffix, group] of needs) {
     const name = prefix + suffix;
     const definition = ctx.tools.get(name, exec.agent, exec.toolSet);
-    if (!definition) { groups.push(group); missing.push(name); }
+    if (!definition) { if (group) groups.push(group); missing.push(name); }
     else if (exec.toolStep && !exec.toolStep.declares(definition)) nextStep.push(name);
   }
   return { groups, missing, nextStep };
@@ -137,9 +150,9 @@ export function identityReader(ctx) {
   return async (exec, expectedUrl, requireWire = false, allowBlank = false) => {
     const prefix = familyFor(ctx, exec);
     if (!prefix || !validId(exec.agent?.id)) return null;
-    const reader = tabReader(ctx, exec, prefix);
+    const reader = tabReader(ctx, exec, prefix) ?? (routeFor(ctx, exec).viaCode?.includes('session') ? 'session' : null);
     if (!reader) return null;
-    const value = await dispatch(ctx, exec, prefix + reader, reader === 'tabs' ? { action: 'list' } : {});
+    const value = await browserCall(ctx, exec, prefix + reader, reader === 'tabs' ? { action: 'list' } : {});
     return decodeCurrentTab(value, exec.agent.id, prefix, expectedUrl, reader === 'session', requireWire, allowBlank);
   };
 }

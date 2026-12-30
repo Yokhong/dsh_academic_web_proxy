@@ -1,8 +1,8 @@
-# DSH Academic Web Proxy 0.2.3
+# DSH Academic Web Proxy 0.2.4
 
 [简体中文](README.md) · [Guide](docs/GUIDE.md) · [Upgrading](docs/UPGRADING.md) · [Validation](docs/VALIDATION.md)
 
-Open an academic article through your institution’s configured proxy in the current DSH task. The plugin can collect one matching PDF in the workspace; it leaves authentication and human verification to the person using that tab. This maintenance release is based on v0.2.2. It does not ship a browser or attach to a personal browser profile.
+Open an academic article through your institution’s configured proxy in the current DSH task. The plugin can collect one matching PDF in the workspace; it leaves authentication and human verification to the person using that tab. This maintenance release supports browser 2.0.0's default dual mode. It does not ship a browser or attach to a personal browser profile.
 
 **No warm-up page is needed.** Start with `academic_proxy_open`. `verification: on-use` is normal before a first visit. Only `browser-tools-ready` means the required tools were staged without navigating or clicking. The assistant can continue the same request once on the next tool step. Never replay a click or retry a challenge.
 
@@ -11,9 +11,11 @@ Open an academic article through your institution’s configured proxy in the cu
 **The one additional non-official DSH plugin required for browsing is the community [dsh-builtin-browser](https://github.com/wqty123/dsh-browser).** Install and enable it in the same profile and use a task with a controllable browser. Despite its name, the package is not included here. It is an optional npm peer so the settings remain accessible without a browser; web operations require it. No Zotero, pairing extension or CAPTCHA-solving service is needed. `pdf-lib` is an ordinary npm dependency installed with the package.
 
 - Academic plugin: Node.js `>=22.19`; DSH/SDK `>=0.2.0-rc.2 <0.3.0 || 0.2.1-rc.2 || 0.2.2-rc.5 || 0.3.0-rc.3`.
-- Browser peer: `0.3.x || 0.4.15 || 1.2.1 || 1.2.2 || 1.3.1`. Version 1.3.1 supports on-demand tool loading. Browser **1.2.1 and 1.2.2** require Node.js `^24.22.3 || >=26.13.1` and DSH `>=0.2.2-rc.3 <0.3.0`. Earlier browser interfaces retain explicit browse-only operation. A peer range is not a claim of live coverage.
+- Browser peer: `0.3.x || 0.4.15 || 1.2.1 || 1.2.2 || 1.3.1 || 2.0.0`. Browser **2.0.0** requires Node.js `^24.22.3 || >=26.13.1` and DSH `>=0.2.2-rc.3 <0.4.0-rc.2`. Version 1.3.1 supports on-demand tool loading. Browser **1.2.1 and 1.2.2** require the same Node.js range as 2.0.0 and DSH `>=0.2.2-rc.3 <0.3.0`. Earlier browser interfaces retain explicit browse-only operation. A peer range is not a claim of live coverage.
 - When both title and DOI are missing from PDF Info, a local `unpdf` worker checks only the first page. A prominent heading and a unique labelled DOI must **both** match the article. Missing or ambiguous evidence cannot authorize saving or renaming. No OCR or external PDF service is used.
-- Install a verified `.tgz` through your DSH plugin manager. To build from the complete source directory, run `npm ci --ignore-scripts` followed by `npm pack`. Packaging runs checks and tests. A local package is not a registry publication.
+- Install `dsh-academic-web-proxy@0.2.4` or a verified `.tgz` through your DSH plugin manager. To build from the complete source directory, run `npm ci --ignore-scripts` followed by `npm pack`. Packaging runs checks and tests.
+
+Ask for `academic_proxy_status` to check `browserDependency` without launching a window. All four tools can return a localized `browserNotice` for chat. An absent browser calls for installation; an unsupported one reports its version and the supported range. Both stop new page actions. If a supported browser cannot be called, check enablement, task permissions and tool mode before changing versions. Missing metadata is not proof of an incompatible release. No automatic installs, settings changes or replay of a previous action.
 
 ## Choose the download window
 

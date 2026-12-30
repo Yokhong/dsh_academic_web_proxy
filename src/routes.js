@@ -4,8 +4,8 @@ const headers = { 'content-type': 'application/json; charset=utf-8', 'cache-cont
 const json = (value, status = 200) => new Response(JSON.stringify(value), { status, headers });
 
 export function createHandlers({ store, monitor, downloads, ready, browserStatus }) {
-  const status = () => ({ ...monitor.status(), ...(browserStatus ? { toolCompatibility: browserStatus() } : {}) });
-  const snapshot = () => ({ settings: store.get(), revision: store.revision, defaultHostnames: [...DEFAULT_HOSTNAMES], status: status() });
+  const status = async () => ({ ...monitor.status(), ...(browserStatus ? { toolCompatibility: await browserStatus() } : {}) });
+  const snapshot = async () => ({ settings: store.get(), revision: store.revision, defaultHostnames: [...DEFAULT_HOSTNAMES], status: await status() });
   const handle = fn => async request => {
     try { await ready; return await fn(request); }
     catch (error) {
@@ -15,7 +15,7 @@ export function createHandlers({ store, monitor, downloads, ready, browserStatus
   };
   return {
     settings: handle(async request => {
-      if (request.method === 'GET') return json(snapshot());
+      if (request.method === 'GET') return json(await snapshot());
       const text = await request.text();
       if (text.length > 256_000) return json({ error: '配置内容过大。' }, 413);
       if (!request.headers.get('content-type')?.startsWith('application/json')) return json({ error: '需要 application/json。' }, 415);
@@ -27,9 +27,9 @@ export function createHandlers({ store, monitor, downloads, ready, browserStatus
       downloads?.configure();
       void Promise.resolve().then(() => downloads?.tick()).catch(() => {});
       void Promise.resolve().then(() => monitor.tick()).catch(() => {});
-      return json(snapshot());
+      return json(await snapshot());
     }),
-    status: handle(async () => json(status())),
+    status: handle(async () => json(await status())),
     present: handle(async request => {
       if (!request.headers.get('content-type')?.startsWith('application/json')) return json({ error: '需要 application/json。' }, 415);
       const text = await request.text();
